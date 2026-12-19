@@ -267,6 +267,41 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(hits.first?.amount, 42)
     }
 
+    func testBankContractDecodes() throws {
+        let status = """
+        {"redirectUrl":"https://x/bank/callback","inbox":2,
+         "sessions":[{"id":"s1","aspspName":"Revolut","aspspCountry":"IT","status":"AUTHORIZED","validUntil":"2027-05-01T10:00:00.000Z"}],
+         "accounts":[{"id":"a1","sessionId":"s1","aspspName":"Revolut","name":null,"iban":"LT12 3250 0123 4567 8901","currency":"EUR",
+                      "enabled":true,"balance":120.5,"balanceAt":null,"lastSyncAt":"2026-12-19T22:00:00Z","lastSyncError":null},
+                     {"id":"a2","sessionId":null,"aspspName":"Revolut","name":"USD","iban":null,"currency":"USD",
+                      "enabled":true,"balance":50,"balanceAt":null,"lastSyncAt":null,"lastSyncError":null}]}
+        """
+        let decoded = try JSONDecoder().decode(BankStatus.self, from: Data(status.utf8))
+        XCTAssertEqual(decoded.euroBalance, 120.5, "non-EUR accounts stay out of the total")
+        XCTAssertEqual(decoded.accounts[0].last4, "8901")
+        XCTAssertTrue(decoded.sessions[0].isValid)
+        XCTAssertNotNil(decoded.lastSync)
+
+        let page = """
+        {"month":"2026-12","totals":{"in":10,"out":5},"movements":[{"id":"m1","accountId":"a1","aspspName":"Revolut",
+         "accountName":null,"iban":null,"date":"2026-12-18","amount":5,"currency":"EUR","type":"expense",
+         "counterparty":null,"description":"Coffee","status":"new","transactionId":null,"category":null}]}
+        """
+        let movements = try JSONDecoder().decode(MovementsPage.self, from: Data(page.utf8))
+        XCTAssertEqual(movements.movements[0].payee, "Coffee")
+        XCTAssertEqual(movements.movements[0].signed, -5)
+
+        let inbox = """
+        [{"id":"m1","accountId":"a1","aspspName":"Revolut","accountName":null,"date":"2026-12-18","amount":5,"currency":"EUR",
+          "type":"expense","counterparty":"Bar","description":"Coffee","status":"new","transactionId":null,"suggestedCategory":"c1",
+          "match":{"id":"t1","date":"2026-12-17","month":"December","year":"2026","amount":5,"description":"Coffee",
+                   "category":"c1","type":"expense","tag":null,"createdAt":1797718315125}}]
+        """
+        let rows = try JSONDecoder().decode([InboxMovement].self, from: Data(inbox.utf8))
+        XCTAssertEqual(rows[0].match?.id, "t1")
+        XCTAssertEqual(rows[0].payee, "Bar")
+    }
+
     func testSnapshotRoundTrip() async throws {
         StubProtocol.handler = offline
         store.save(payload(4.5), editing: nil, repeatMonthly: true)

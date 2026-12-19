@@ -21,6 +21,7 @@ extension AppStore {
             Category(id: "e2", name: "refunds ↩️", type: .earning, color: "#0958d9"),
         ]
         tags = [Tag(id: "t1", name: "Vacanze"), Tag(id: "t2", name: "Regali")]
+        BankStore.shared.loadDemo(categories: categories)
         usage = ["c1": 40, "c2": 22, "c5": 12, "c4": 10, "c3": 6, "e1": 12]
 
         var rng = SeededGenerator(seed: 7)

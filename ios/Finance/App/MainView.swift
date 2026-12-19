@@ -23,6 +23,10 @@ struct MainView: View {
             NavigationStack { ProfileView() }
                 .presentationCornerRadius(34)
         }
+        .sheet(isPresented: $router.showBank) {
+            NavigationStack { BankView() }
+                .presentationCornerRadius(34)
+        }
         .sheet(isPresented: $router.showBudgets) {
             NavigationStack {
                 BudgetsView()
