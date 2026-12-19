@@ -16,6 +16,7 @@ struct HomeView: View {
                     header
                     hero(summary: summary, previous: previous, month: month)
                     flows(summary)
+                BudgetsCard(month: month)
                     spending(month: month, total: summary.expenses).id("spending")
                     recent(transactions).id("recent")
                 }
@@ -38,17 +39,17 @@ struct HomeView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Button { router.open(.profile) } label: {
+            Button { Haptics.tap(); router.showProfile = true } label: {
                 Text(store.user?.initials ?? "·")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(Theme.ink)
+                    .font(.app(16, .bold))
+                    .foregroundStyle(Theme.onLime)
                     .frame(width: 46, height: 46)
                     .background(Theme.lime, in: Circle())
             }
             .accessibilityLabel("Profile")
             VStack(alignment: .leading, spacing: 1) {
-                Text(greeting).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink2)
-                Text(store.user?.firstName ?? "Welcome").font(.system(size: 19, weight: .semibold)).foregroundStyle(Theme.ink)
+                Text(greeting).font(.app(13, .medium)).foregroundStyle(Theme.ink2)
+                Text(store.user?.firstName ?? "Welcome").font(.app(19, .semibold)).foregroundStyle(Theme.ink)
             }
             Spacer()
             SyncBadge()
@@ -72,7 +73,7 @@ struct HomeView: View {
         VStack(spacing: 0) {
             MonthSwitcher(dark: true)
             Text("Balance this month")
-                .font(.system(size: 14, weight: .medium))
+                .font(.app(14, .medium))
                 .foregroundStyle(Theme.ink2)
                 .padding(.top, 20)
             AmountView(value: summary.net, size: 46)
@@ -108,10 +109,10 @@ struct HomeView: View {
         }()
         let good = !hasPrevious || delta >= 0
         HStack(spacing: 6) {
-            Image(systemName: good ? "arrow.down.right.circle.fill" : "arrow.up.right.circle.fill").font(.system(size: 12, weight: .bold))
+            Image(systemName: good ? "arrow.down.right.circle.fill" : "arrow.up.right.circle.fill").font(.app(12, .bold))
             Text(text).lineLimit(1).minimumScaleFactor(0.85)
         }
-        .font(.system(size: 13, weight: .medium))
+        .font(.app(13, .medium))
         .foregroundStyle(good ? Theme.violet : Theme.expense)
         .padding(.horizontal, 12)
         .frame(height: 30)
@@ -125,10 +126,11 @@ struct HomeView: View {
         } label: {
             VStack(spacing: 7) {
                 Image(systemName: symbol)
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.app(18, .semibold))
+                    .foregroundStyle(primary ? Theme.onLime : Theme.ink)
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .background(primary ? Theme.lime : Theme.well, in: Capsule())
-                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink2)
+                Text(title).font(.app(13, .medium)).foregroundStyle(Theme.ink2)
             }
             .foregroundStyle(Theme.ink)
         }
@@ -150,15 +152,15 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.app(13, .bold))
                     .foregroundStyle(tint)
                     .frame(width: 32, height: 32)
                     .background(tint.opacity(0.12), in: Circle())
                 Spacer()
-                Text(note).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink3).lineLimit(1)
+                Text(note).font(.app(12, .medium)).foregroundStyle(Theme.ink3).lineLimit(1)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink2)
+                Text(title).font(.app(13, .medium)).foregroundStyle(Theme.ink2)
                 Text(Money.format(value))
                     .font(.display(21, .semibold))
                     .foregroundStyle(Theme.ink)
@@ -203,17 +205,17 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Where it went").font(.system(size: 20, weight: .semibold))
+                        Text("Where it went").font(.app(20, .semibold))
                         Text("\(ranked.count) categories · \(ranked.reduce(0) { $0 + $1.count }) expenses")
-                            .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink2)
+                            .font(.app(13, .medium)).foregroundStyle(Theme.ink2)
                     }
                     Spacer()
                     Button { router.open(.stats) } label: {
                         HStack(spacing: 2) {
                             Text("Stats")
-                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                            Image(systemName: "chevron.right").font(.app(12, .semibold))
                         }
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.app(15, .medium))
                         .foregroundStyle(Theme.ink2)
                     }
                 }
@@ -245,9 +247,9 @@ struct HomeView: View {
             CategoryAvatar(category: category, size: 42)
             VStack(alignment: .leading, spacing: 2) {
                 Text(category?.title ?? "Other")
-                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                    .font(.app(15, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
                 Text("\(Money.percent(share)) · \(entry.count) \(entry.count == 1 ? "expense" : "expenses")")
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink2)
+                    .font(.app(12, .medium)).foregroundStyle(Theme.ink2)
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 3) {
@@ -310,7 +312,7 @@ struct TrendPill: View {
             return ("\(change > 0 ? "▲" : "▼") \(Money.percent(pct))", change > 0 ? Theme.expense : Theme.income)
         }()
         Text(text)
-            .font(.system(size: 11, weight: .bold))
+            .font(.app(11, .bold))
             .foregroundStyle(color)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
@@ -354,7 +356,7 @@ struct SyncBadge: View {
                     ProgressView().controlSize(.mini)
                     if store.pendingCount > 0 { Text("\(store.pendingCount)") }
                 }
-                .font(.system(size: 12, weight: .bold))
+                .font(.app(12, .bold))
                 .foregroundStyle(Theme.ink2)
                 .padding(.horizontal, 10)
                 .frame(height: 30)
@@ -371,7 +373,7 @@ struct SyncBadge: View {
             Image(systemName: symbol)
             Text(text)
         }
-        .font(.system(size: 12, weight: .bold))
+        .font(.app(12, .bold))
         .foregroundStyle(tint)
         .padding(.horizontal, 10)
         .frame(height: 30)

@@ -2,29 +2,43 @@ import SwiftUI
 import UIKit
 
 /// Fintech look: warm off-white canvas, white cards, near-black ink and a
-/// single lime accent. Color is reserved for meaning (income/expense, category).
+/// single lime accent; in dark mode a warm near-black canvas with the same
+/// lime. Color is reserved for meaning (income/expense, category).
 enum Theme {
-    static let canvas = Color(hex: "#EFF0EC")
-    static let surface = Color.white
-    static let well = Color(hex: "#F4F5F1")      // inset fields, keypad keys
-    static let chip = Color(hex: "#E9EBE5")
-    static let line = Color(hex: "#E3E5DF")
-    static let ink = Color(hex: "#121411")
-    static let ink2 = Color(hex: "#6C7069")
-    static let ink3 = Color(hex: "#A3A79F")
+    static let canvas = Color(light: "#EFF0EC", dark: "#0D0E0C")
+    static let surface = Color(light: "#FFFFFF", dark: "#1A1C19")
+    static let well = Color(light: "#F4F5F1", dark: "#242723")      // inset fields, keypad keys
+    static let chip = Color(light: "#E9EBE5", dark: "#2C2F2B")
+    static let line = Color(light: "#E3E5DF", dark: "#2E312D")
+    static let ink = Color(light: "#121411", dark: "#F2F4EF")
+    static let ink2 = Color(light: "#6C7069", dark: "#A3A79F")
+    static let ink3 = Color(light: "#A3A79F", dark: "#6F736C")
     static let lime = Color(hex: "#D4F36A")
-    static let limeSoft = Color(hex: "#EDF8C9")
-    static let limeInk = Color(hex: "#3C4A10")
-    static let income = Color(hex: "#2E8B47")
-    static let expense = Color(hex: "#D23B3B")
-    static let violet = Color(hex: "#7B6CF6")
-    static let violetSoft = Color(hex: "#ECEAFE")
+    /// Text and icons sitting on lime: always dark.
+    static let onLime = Color(hex: "#121411")
+    static let limeSoft = Color(light: "#EDF8C9", dark: "#2C3612")
+    static let limeInk = Color(light: "#3C4A10", dark: "#D4F36A")
+    static let income = Color(light: "#2E8B47", dark: "#5BCB7A")
+    static let expense = Color(light: "#D23B3B", dark: "#FF6E6E")
+    static let violet = Color(light: "#7B6CF6", dark: "#A99FFF")
+    static let violetSoft = Color(light: "#ECEAFE", dark: "#25223D")
+    /// The selected tab pill: ink in light mode, lime in dark.
+    static let pill = Color(light: "#121411", dark: "#D4F36A")
+    static let onPill = Color(light: "#D4F36A", dark: "#121411")
+    static let rim = Color(light: "#FFFFFF", dark: "#3A3D39")
+    static let toast = Color(light: "#121411", dark: "#2C2F2B")
 
     static let radius: CGFloat = 26
     static let pad: CGFloat = 20
 }
 
 extension Color {
+    /// Resolves per trait, so `.environment(\.colorScheme, …)` and the system setting both apply.
+    init(light: String, dark: String) {
+        let l = UIColor(Color(hex: light)), d = UIColor(Color(hex: dark))
+        self.init(uiColor: UIColor { $0.userInterfaceStyle == .dark ? d : l })
+    }
+
     init(hex: String) {
         var value = hex.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
         if value.count == 3 { value = value.map { "\($0)\($0)" }.joined() }
@@ -102,8 +116,20 @@ enum Money {
 // MARK: Typography
 
 extension Font {
+    /// Follows the Dynamic Type setting, capped so layouts built for the
+    /// default size don't break at the largest accessibility sizes.
+    static func app(_ size: CGFloat, _ weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
+        .system(size: TypeScale.value(size), weight: weight, design: design)
+    }
+
     static func display(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
-        .system(size: size, weight: weight, design: .default).monospacedDigit()
+        .system(size: TypeScale.value(size, cap: 1.2), weight: weight, design: .default).monospacedDigit()
+    }
+}
+
+enum TypeScale {
+    static func value(_ size: CGFloat, cap: CGFloat = 1.35) -> CGFloat {
+        min(UIFontMetrics(forTextStyle: .body).scaledValue(for: size), size * cap)
     }
 }
 
@@ -114,5 +140,27 @@ enum Haptics {
     static func soft() { UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.7) }
     static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
     static func error() { UINotificationFeedbackGenerator().notificationOccurred(.error) }
+    static func warning() { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
     static func select() { UISelectionFeedbackGenerator().selectionChanged() }
+}
+
+// MARK: Appearance
+
+enum Appearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+    static let key = "appearance"
+
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    static var current: Appearance {
+        Appearance(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .system
+    }
 }

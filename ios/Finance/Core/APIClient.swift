@@ -92,6 +92,11 @@ final class APIClient: @unchecked Sendable {
         return try decoder.decode(T.self, from: data)
     }
 
+    func patch<T: Decodable, B: Encodable>(_ path: String, _ body: B) async throws -> T {
+        let (data, _) = try await send(request("PATCH", path, body: try encoder.encode(body)))
+        return try decoder.decode(T.self, from: data)
+    }
+
     func delete(_ path: String) async throws {
         try await send(request("DELETE", path))
     }

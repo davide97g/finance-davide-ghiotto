@@ -95,6 +95,12 @@ struct TransactionPayload: Codable, Hashable {
         self.recurringId = recurringId
         self.createdAt = createdAt.map { Int64($0.rounded()) }
     }
+
+    init(_ t: Transaction) {
+        date = t.date; month = t.month; year = t.year; amount = t.amount; description = t.description
+        category = t.category; type = t.type; tag = t.tag; recurringId = t.recurringId
+        createdAt = t.createdAt.map { Int64($0.rounded()) }
+    }
 }
 
 struct Category: Codable, Identifiable, Hashable {
@@ -138,6 +144,39 @@ struct Recurring: Codable, Identifiable {
     var createdAt: Int64?
 }
 
+/// Groceries and to-dos: the same shape (`backend/src/routes/checklists.ts`).
+enum ChecklistKind: String, Codable, CaseIterable, Identifiable {
+    case groceries
+    case todo
+
+    var id: String { rawValue }
+    var title: String { self == .groceries ? "Groceries" : "To-do" }
+    var placeholder: String { self == .groceries ? "Add an item…" : "Add a task…" }
+}
+
+struct ChecklistItem: Codable, Identifiable, Hashable {
+    var id: String
+    var label: String
+    var checked: Bool
+    var category: String?
+
+    var isLocal: Bool { id.hasPrefix(Transaction.localPrefix) }
+    var payload: ChecklistPayload { ChecklistPayload(label: label, checked: checked, category: category) }
+}
+
+struct ChecklistPayload: Codable, Hashable {
+    var label: String
+    var checked: Bool
+    var category: String?
+}
+
+/// Monthly limits, shared by the household through `settings/budgets`.
+/// Keys are category ids, plus `total` for the whole month.
+struct Budgets: Codable, Hashable {
+    static let totalKey = "total"
+    var limits: [String: Double] = [:]
+}
+
 struct CategoryUsage: Codable {
     var counts: [String: Int]
     var lastRefreshed: String?
@@ -152,6 +191,12 @@ struct MonthKey: Hashable, Comparable, Identifiable {
     static var current: MonthKey {
         let c = Calendar.current.dateComponents([.year, .month], from: .now)
         return MonthKey(year: c.year!, month: c.month!)
+    }
+
+    init(year: Int, month: Int) { self.year = year; self.month = month }
+    init(date: Date) {
+        let c = Calendar.current.dateComponents([.year, .month], from: date)
+        self.init(year: c.year!, month: c.month!)
     }
 
     var name: String { DateFormatting.months[month - 1] }
@@ -199,3 +244,36 @@ enum DateFormatting {
         return date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
     }
 }
+
+/// Names like "travel ✈️": the emoji becomes the avatar, the words the label.
+extension Category {
+    var emoji: String? { CategoryName.parse(name).emoji }
+    var title: String { CategoryName.parse(name).title }
+}
+
+enum CategoryName {
+    struct Parts { let emoji: String?; let title: String }
+    nonisolated(unsafe) private static var cache: [String: Parts] = [:]
+
+    static func parse(_ name: String) -> Parts {
+        if let hit = cache[name] { return hit }
+        var emoji = ""
+        var text = ""
+        for character in name {
+            if character.isEmojiGlyph { emoji.append(character) } else { text.append(character) }
+        }
+        let words = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let title = words.isEmpty ? name : words.prefix(1).uppercased() + words.dropFirst()
+        let parts = Parts(emoji: emoji.isEmpty ? nil : String(emoji.prefix(1)), title: title)
+        cache[name] = parts
+        return parts
+    }
+}
+
+extension Character {
+    var isEmojiGlyph: Bool {
+        guard let first = unicodeScalars.first else { return false }
+        return first.properties.isEmojiPresentation || (unicodeScalars.count > 1 && first.properties.isEmoji && first.value > 0x238C)
+    }
+}
+

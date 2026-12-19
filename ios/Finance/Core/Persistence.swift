@@ -4,7 +4,7 @@ import Foundation
 /// Ops are replayed in order; the store keeps at most one create or update per
 /// transaction by folding later edits into the earlier op.
 struct PendingOp: Codable, Identifiable, Hashable {
-    enum Kind: String, Codable { case create, update, delete, recurring }
+    enum Kind: String, Codable { case create, update, delete, recurring, listCreate, listUpdate, listDelete, budgets }
 
     var id = UUID()
     var kind: Kind
@@ -12,6 +12,12 @@ struct PendingOp: Codable, Identifiable, Hashable {
     var transactionId: String
     var payload: TransactionPayload?
     var recurring: RecurringPayload?
+    /// Checklist ops: which list, and the item content.
+    var list: ChecklistKind?
+    var item: ChecklistPayload?
+    var budgets: Budgets?
+    /// Held back until then (a delete waits out its undo window).
+    var notBefore: Date?
     var attempts = 0
 }
 
@@ -25,14 +31,31 @@ struct Snapshot: Codable {
     var usage: [String: Int] = [:]
     var byYear: [Int: [Transaction]] = [:]
     var outbox: [PendingOp] = []
+    // Optional so snapshots written by earlier builds still decode.
+    var groceries: [ChecklistItem]?
+    var todos: [ChecklistItem]?
+    var budgets: Budgets?
     var savedAt = Date.now
 }
 
 enum SnapshotStore {
+    static let appGroup = "group.it.davideghiotto.finance"
+
+    /// In the App Group container, so the widget can read it. A file left in
+    /// Application Support by an earlier build moves over once.
     private static var url: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fm = FileManager.default
+        let legacy = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ledger.json")
+        guard let group = fm.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else {
+            try? fm.createDirectory(at: legacy.deletingLastPathComponent(), withIntermediateDirectories: true)
+            return legacy
+        }
+        let dir = group.appendingPathComponent("Library/Application Support", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         var file = dir.appendingPathComponent("ledger.json")
+        if !fm.fileExists(atPath: file.path), fm.fileExists(atPath: legacy.path) {
+            try? fm.moveItem(at: legacy, to: file)
+        }
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? file.setResourceValues(values)

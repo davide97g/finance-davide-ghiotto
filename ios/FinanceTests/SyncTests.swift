@@ -50,6 +50,7 @@ final class SyncTests: XCTestCase {
         APIClient.shared.installTestProtocol(StubProtocol.self)
         StubProtocol.recorded = []
         StubProtocol.handler = nil
+        AppStore.undoWindow = 0
         store = AppStore()
         store.phase = .signedIn
         store.user = AppUser(uid: "u1", email: "test@example.test", displayName: "Test", photoURL: nil, isAdmin: false)
@@ -209,6 +210,61 @@ final class SyncTests: XCTestCase {
         XCTAssertTrue(store.sessionExpired)
         XCTAssertEqual(store.outbox.count, 1)
         XCTAssertEqual(store.phase, .signedIn)
+    }
+
+    func testUndoBeforeTheDeleteIsSent() async throws {
+        AppStore.undoWindow = 60
+        StubProtocol.handler = online
+        store.save(payload(10, "Lunch"), editing: nil, repeatMonthly: false)
+        await settle()
+        let lunch = try XCTUnwrap(rows.first)
+        store.delete(lunch)
+        await settle()
+        XCTAssertTrue(rows.isEmpty)
+        XCTAssertEqual(store.outbox.map(\.kind), [.delete], "the delete waits out the undo window")
+        store.undoDelete(lunch)
+        await settle()
+        XCTAssertEqual(rows.map(\.id), [lunch.id])
+        XCTAssertTrue(store.outbox.isEmpty)
+        XCTAssertFalse(StubProtocol.recorded.contains { $0.method == "DELETE" })
+    }
+
+    func testChecklistOfflineCreateToggleSync() async throws {
+        StubProtocol.handler = offline
+        store.addItem(.groceries, label: "Milk")
+        await settle()
+        let milk = try XCTUnwrap(store.items(.groceries).first)
+        store.toggle(.groceries, milk)
+        XCTAssertEqual(store.outbox.count, 1, "the toggle folds into the queued create")
+        XCTAssertEqual(store.outbox[0].item?.checked, true)
+
+        StubProtocol.handler = { request, body in
+            (201, try JSONEncoder().encode(ChecklistItem(id: "g1", label: "Milk", checked: true, category: nil)))
+        }
+        await store.flush()
+        XCTAssertEqual(store.items(.groceries).map(\.id), ["g1"])
+        XCTAssertTrue(store.outbox.isEmpty)
+    }
+
+    func testBudgetAlertWhenCrossingEightyPercent() async throws {
+        StubProtocol.handler = offline
+        store.categories = [Category(id: "c1", name: "groceries 🛒", type: .expense)]
+        store.setBudgets(["c1": 100])
+        store.save(payload(70), editing: nil, repeatMonthly: false)
+        let alert = store.save(payload(15), editing: nil, repeatMonthly: false)
+        XCTAssertEqual(alert?.over, false)
+        XCTAssertTrue(alert?.message.hasPrefix("Groceries at 85%") ?? false, alert?.message ?? "nil")
+        let over = store.save(payload(20), editing: nil, repeatMonthly: false)
+        XCTAssertEqual(over?.over, true)
+    }
+
+    func testSuggestionsBringCategoryAndAmount() async throws {
+        StubProtocol.handler = offline
+        store.save(TransactionPayload(date: .now, amount: 42, description: "Esselunga", category: "c9", type: .expense, tag: nil), editing: nil, repeatMonthly: false)
+        let hits = store.suggestions(for: "essel", type: .expense)
+        XCTAssertEqual(hits.first?.text, "Esselunga")
+        XCTAssertEqual(hits.first?.category, "c9")
+        XCTAssertEqual(hits.first?.amount, 42)
     }
 
     func testSnapshotRoundTrip() async throws {

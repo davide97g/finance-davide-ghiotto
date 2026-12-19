@@ -34,12 +34,12 @@ struct LoginView: View {
                 .padding(.top, 24)
 
                 Text(biometric && !usePassword ? "Welcome\nback." : "Your money,\nat a glance.")
-                    .font(.system(size: 38, weight: .semibold))
+                    .font(.app(38, .semibold))
                     .tracking(-1)
                     .foregroundStyle(Theme.ink)
                     .padding(.top, 48)
                 Text(biometric && !usePassword ? (Biometrics.savedEmail ?? "") : "Sign in to the family ledger.")
-                    .font(.system(size: 16))
+                    .font(.app(16))
                     .foregroundStyle(Theme.ink2)
                     .padding(.top, 10)
 
@@ -47,7 +47,7 @@ struct LoginView: View {
 
                 if let error {
                     Label(error, systemImage: "exclamationmark.circle.fill")
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.app(14, .medium))
                         .foregroundStyle(Theme.expense)
                         .padding(.top, 14)
                         .transition(.opacity)
@@ -75,12 +75,12 @@ struct LoginView: View {
             Button(action: biometricSignIn) {
                 VStack(spacing: 14) {
                     Image(systemName: Biometrics.symbol)
-                        .font(.system(size: 44, weight: .regular))
-                        .foregroundStyle(Theme.ink)
+                        .font(.app(44, .regular))
+                        .foregroundStyle(Theme.onLime)
                         .frame(width: 92, height: 92)
                         .background(Theme.lime, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
                     Text(busy ? "Signing in…" : "Sign in with \(Biometrics.label)")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.app(17, .semibold))
                         .foregroundStyle(Theme.ink)
                 }
                 .frame(maxWidth: .infinity)
@@ -95,7 +95,7 @@ struct LoginView: View {
                 error = nil
                 focus = .password
             }
-            .font(.system(size: 15, weight: .semibold))
+            .font(.app(15, .semibold))
             .foregroundStyle(Theme.ink2)
             .frame(maxWidth: .infinity, minHeight: 44)
         }
@@ -155,7 +155,7 @@ struct LoginView: View {
             }
 
             Button(action: submit) {
-                if busy { ProgressView().tint(Theme.ink) } else { Text("Sign in") }
+                if busy { ProgressView().tint(Theme.onLime) } else { Text("Sign in") }
             }
             .buttonStyle(PrimaryButtonStyle())
             .disabled(email.isEmpty || password.isEmpty || busy)
@@ -168,7 +168,7 @@ struct LoginView: View {
                 } label: {
                     Label("Sign in with \(Biometrics.label)", systemImage: Biometrics.symbol)
                 }
-                .font(.system(size: 15, weight: .semibold))
+                .font(.app(15, .semibold))
                 .foregroundStyle(Theme.ink2)
                 .frame(maxWidth: .infinity, minHeight: 44)
             }
@@ -180,8 +180,8 @@ struct LoginView: View {
         HStack(spacing: 14) {
             Image(systemName: systemImage).foregroundStyle(Theme.ink2).frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink2)
-                content().font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.ink)
+                Text(title).font(.app(12, .medium)).foregroundStyle(Theme.ink2)
+                content().font(.app(17, .medium)).foregroundStyle(Theme.ink)
             }
         }
         .padding(.horizontal, 18)

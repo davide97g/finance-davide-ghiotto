@@ -29,7 +29,7 @@ struct RoundIcon: View {
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: size * 0.36, weight: .semibold))
+            .font(.app(size * 0.36, .semibold))
             .foregroundStyle(tint)
             .frame(width: size, height: size)
             .background(fill, in: Circle())
@@ -46,12 +46,12 @@ struct RoundIcon: View {
 
 struct PrimaryButtonStyle: ButtonStyle {
     var fill: Color = Theme.lime
-    var ink: Color = Theme.ink
+    var ink: Color = Theme.onLime
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 17, weight: .semibold))
+            .font(.app(17, .semibold))
             .foregroundStyle(enabled ? ink : Theme.ink3)
             .frame(maxWidth: .infinity, minHeight: 58)
             .background(enabled ? fill : Theme.chip, in: Capsule())
@@ -90,8 +90,8 @@ struct Chip: View {
                 if let dot { Circle().fill(dot).frame(width: 8, height: 8) }
                 Text(title).lineLimit(1)
             }
-            .font(.system(size: 15, weight: selected ? .semibold : .medium))
-            .foregroundStyle(Theme.ink)
+            .font(.app(15, selected ? .semibold : .medium))
+            .foregroundStyle(selected ? Theme.onLime : Theme.ink)
             .padding(.horizontal, 16)
             .frame(height: 40)
             .background(selected ? Theme.lime : Theme.surface, in: Capsule())
@@ -140,50 +140,18 @@ struct CategoryAvatar: View {
         ZStack {
             Circle().fill(color.opacity(0.14))
             if let emoji = category?.emoji {
-                Text(emoji).font(.system(size: size * 0.46))
+                Text(emoji).font(.app(size * 0.46))
             } else if let symbol = CategorySymbol.symbol(for: category?.name) {
                 Image(systemName: symbol)
-                    .font(.system(size: size * 0.40, weight: .semibold))
+                    .font(.app(size * 0.40, .semibold))
                     .foregroundStyle(color)
             } else {
                 Text(CategorySymbol.initials(category?.title))
-                    .font(.system(size: size * 0.34, weight: .bold))
+                    .font(.app(size * 0.34, .bold))
                     .foregroundStyle(color)
             }
         }
         .frame(width: size, height: size)
-    }
-}
-
-/// Names like "travel ✈️": the emoji becomes the avatar, the words the label.
-extension Category {
-    var emoji: String? { CategoryName.parse(name).emoji }
-    var title: String { CategoryName.parse(name).title }
-}
-
-enum CategoryName {
-    struct Parts { let emoji: String?; let title: String }
-    nonisolated(unsafe) private static var cache: [String: Parts] = [:]
-
-    static func parse(_ name: String) -> Parts {
-        if let hit = cache[name] { return hit }
-        var emoji = ""
-        var text = ""
-        for character in name {
-            if character.isEmojiGlyph { emoji.append(character) } else { text.append(character) }
-        }
-        let words = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        let title = words.isEmpty ? name : words.prefix(1).uppercased() + words.dropFirst()
-        let parts = Parts(emoji: emoji.isEmpty ? nil : String(emoji.prefix(1)), title: title)
-        cache[name] = parts
-        return parts
-    }
-}
-
-extension Character {
-    var isEmojiGlyph: Bool {
-        guard let first = unicodeScalars.first else { return false }
-        return first.properties.isEmojiPresentation || (unicodeScalars.count > 1 && first.properties.isEmoji && first.value > 0x238C)
     }
 }
 
@@ -256,15 +224,15 @@ struct SectionHeader: View {
 
     var body: some View {
         HStack {
-            Text(title).font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.ink)
+            Text(title).font(.app(20, .semibold)).foregroundStyle(Theme.ink)
             Spacer()
             if let action, let onAction {
                 Button(action: onAction) {
                     HStack(spacing: 2) {
                         Text(action)
-                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                        Image(systemName: "chevron.right").font(.app(12, .semibold))
                     }
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.app(15, .medium))
                     .foregroundStyle(Theme.ink2)
                 }
             }
@@ -287,7 +255,7 @@ struct TransactionRow: View {
             CategoryAvatar(category: category)
             VStack(alignment: .leading, spacing: 3) {
                 Text(transaction.description.isEmpty ? (category?.title ?? "Transaction") : transaction.description)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.app(16, .semibold))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
                 HStack(spacing: 5) {
@@ -297,10 +265,10 @@ struct TransactionRow: View {
                         Text(tag.name)
                     }
                     if transaction.recurringId != nil {
-                        Image(systemName: "repeat").font(.system(size: 10, weight: .bold))
+                        Image(systemName: "repeat").font(.app(10, .bold))
                     }
                 }
-                .font(.system(size: 13, weight: .medium))
+                .font(.app(13, .medium))
                 .foregroundStyle(Theme.ink2)
                 .lineLimit(1)
             }
@@ -312,11 +280,11 @@ struct TransactionRow: View {
                 if pending {
                     Label("Not synced", systemImage: "icloud.slash")
                         .labelStyle(.titleAndIcon)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.app(12, .medium))
                         .foregroundStyle(Theme.ink3)
                 } else if showDate || transaction.type == .earning {
                     Text(transaction.type == .earning ? "Income" : (category?.title ?? ""))
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.app(13, .medium))
                         .foregroundStyle(Theme.ink3)
                         .lineLimit(1)
                 }
@@ -339,7 +307,7 @@ struct DayHeader: View {
             Spacer()
             if let total { Text(Money.format(total, sign: true)) }
         }
-        .font(.system(size: 12, weight: .semibold))
+        .font(.app(12, .semibold))
         .tracking(0.6)
         .foregroundStyle(Theme.ink3)
         .padding(.top, 14)
@@ -355,12 +323,24 @@ struct ToastView: View {
         HStack(spacing: 10) {
             Image(systemName: toast.kind == .success ? "checkmark.circle.fill" : toast.kind == .info ? "info.circle.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(toast.kind == .success ? Theme.lime : toast.kind == .info ? Color.white.opacity(0.8) : Color(hex: "#FF8A7A"))
-            Text(toast.message).font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
+            Text(toast.message).font(.app(15, .medium)).foregroundStyle(.white)
                 .lineLimit(2)
+            if let title = toast.actionTitle, let action = toast.action {
+                Spacer(minLength: 4)
+                Button(action: action) {
+                    Text(title)
+                        .font(.app(15, .bold))
+                        .foregroundStyle(Theme.onLime)
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
+                        .background(Theme.lime, in: Capsule())
+                }
+                .buttonStyle(.pressable)
+            }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
-        .background(Theme.ink, in: Capsule())
+        .background(Theme.toast, in: Capsule())
         .shadow(color: .black.opacity(0.18), radius: 20, y: 8)
         .padding(.horizontal, 24)
     }
@@ -376,8 +356,8 @@ struct EmptyState: View {
     var body: some View {
         VStack(spacing: 10) {
             RoundIcon(symbol: symbol, size: 56, fill: Theme.well, tint: Theme.ink2)
-            Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.ink)
-            Text(message).font(.system(size: 14)).foregroundStyle(Theme.ink2).multilineTextAlignment(.center)
+            Text(title).font(.app(17, .semibold)).foregroundStyle(Theme.ink)
+            Text(message).font(.app(14)).foregroundStyle(Theme.ink2).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 28)

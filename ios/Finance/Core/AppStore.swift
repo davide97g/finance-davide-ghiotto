@@ -2,6 +2,7 @@ import Foundation
 import Network
 import Observation
 import SwiftUI
+import WidgetKit
 
 /// Single source of truth, offline first.
 ///
@@ -15,6 +16,9 @@ import SwiftUI
 @MainActor
 @Observable
 final class AppStore {
+    /// One store for the app, its App Intents and the widget refreshes.
+    static let shared = AppStore()
+
     enum Phase { case launching, signedOut, signedIn }
     enum YearState { case loaded, loading, unavailable }
 
@@ -27,6 +31,9 @@ final class AppStore {
         didSet { tagIndex = Dictionary(tags.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
     }
     var usage: [String: Int] = [:]
+    private(set) var groceries: [ChecklistItem] = []
+    private(set) var todos: [ChecklistItem] = []
+    private(set) var budgets = Budgets()
     private(set) var byYear: [Int: [Transaction]] = [:] { didSet { rebuildIndexes() } }
     private(set) var outbox: [PendingOp] = [] { didSet { pendingIds = Set(outbox.map(\.transactionId)) } }
 
@@ -68,9 +75,12 @@ final class AppStore {
     }
 
     #if DEBUG
-    func byYearForDemo(_ rows: [Int: [Transaction]]) {
+    func byYearForDemo(_ rows: [Int: [Transaction]], groceries: [ChecklistItem], todos: [ChecklistItem], budgets: Budgets) {
         demo = true
         byYear = rows
+        self.groceries = groceries
+        self.todos = todos
+        self.budgets = budgets
     }
     #endif
 
@@ -89,6 +99,14 @@ final class AppStore {
         restoreSnapshot()
         phase = .signedIn
         Task { await connect() }
+    }
+
+    /// For App Intents, which may run before (or without) the UI: load the
+    /// cached data so writes land in the outbox. Never changes `phase`, so a
+    /// Face ID sign-in screen is not skipped.
+    func prepareForIntent() {
+        guard user == nil, !demo, api.hasToken else { return }
+        restoreSnapshot()
     }
 
     func login(email: String, password: String, offerBiometrics: Bool = true) async throws {
@@ -171,6 +189,9 @@ final class AppStore {
         categories = []
         tags = []
         usage = [:]
+        groceries = []
+        todos = []
+        budgets = Budgets()
         idMap = [:]
         sessionExpired = false
     }
@@ -185,11 +206,14 @@ final class AppStore {
         usage = snapshot.usage
         outbox = snapshot.outbox
         byYear = snapshot.byYear
+        groceries = snapshot.groceries ?? []
+        todos = snapshot.todos ?? []
+        budgets = snapshot.budgets ?? Budgets()
     }
 
     private func snapshot() -> Snapshot {
         Snapshot(userId: user?.uid, user: user, categories: categories, tags: tags, usage: usage,
-                 byYear: byYear, outbox: outbox)
+                 byYear: byYear, outbox: outbox, groceries: groceries, todos: todos, budgets: budgets)
     }
 
     private func schedulePersist() {
@@ -199,6 +223,7 @@ final class AppStore {
             try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled else { return }
             await SnapshotStore.save(snapshot())
+            WidgetCenter.shared.reloadAllTimelines()
         }
     }
 
@@ -206,6 +231,7 @@ final class AppStore {
         guard !demo, user != nil else { return }
         persistTask?.cancel()
         await SnapshotStore.save(snapshot())
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     // MARK: Connectivity
@@ -262,7 +288,10 @@ final class AppStore {
             async let c: [Category] = api.get("/categories")
             async let t: [Tag] = api.get("/tags")
             async let u: CategoryUsage? = try? api.get("/settings/categoryUsage")
-            let (cats, tgs, use) = try await (c, t, u)
+            async let b: Budgets? = try? api.get("/settings/budgets")
+            let (cats, tgs, use, budget) = try await (c, t, u, b)
+            // A budget change still in the outbox wins over the server copy.
+            if !outbox.contains(where: { $0.kind == .budgets }) { budgets = budget ?? Budgets() }
             categories = cats.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             tags = tgs.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             if let counts = use?.counts { usage = counts }
@@ -297,7 +326,7 @@ final class AppStore {
                 if row.yearValue == year { result.append(row) }
             case .delete:
                 result.removeAll { $0.id == op.transactionId }
-            case .recurring:
+            case .recurring, .listCreate, .listUpdate, .listDelete, .budgets:
                 break
             }
         }
@@ -320,7 +349,9 @@ final class AppStore {
         isRefreshing = true
         defer { isRefreshing = false }
         await flush()
+        async let lists: Void = loadLists()
         await loadMeta()
+        _ = await lists
         var years = Set(byYear.keys)
         let now = MonthKey.current
         years.insert(now.year)
@@ -362,6 +393,10 @@ final class AppStore {
                 for year in byYear.keys { await loadYear(year, force: true) }
             case "categories", "tags", "settings":
                 await loadMeta()
+            case "groceries":
+                await loadList(.groceries)
+            case "todo":
+                await loadList(.todo)
             default: break
             }
         }
@@ -411,7 +446,10 @@ final class AppStore {
 
     // MARK: Writes (optimistic, queued)
 
-    func save(_ payload: TransactionPayload, editing original: Transaction?, repeatMonthly: Bool) {
+    @discardableResult
+    func save(_ payload: TransactionPayload, editing original: Transaction?, repeatMonthly: Bool) -> BudgetAlert? {
+        let month = DateFormatting.day(from: payload.date).map(MonthKey.init(date:))
+        let before = month.map { budgetUsage(in: $0) } ?? [:]
         let id = original.map { idMap[$0.id] ?? $0.id } ?? Transaction.localPrefix + UUID().uuidString
         upsert(Transaction(id: id, payload: payload), replacing: original?.id)
 
@@ -436,6 +474,9 @@ final class AppStore {
             outbox.append(PendingOp(kind: .recurring, transactionId: "", recurring: template))
         }
         afterWrite()
+        guard payload.type == .expense, let month else { return nil }
+        return BudgetAlert.crossed(before: before, after: budgetUsage(in: month), limits: budgets.limits,
+                                   category: payload.category, store: self)
     }
 
     func delete(_ transaction: Transaction) {
@@ -446,8 +487,32 @@ final class AppStore {
         let createQueued = outbox.contains { $0.transactionId == id && $0.kind == .create && $0.id != inFlightOp }
         outbox.removeAll { $0.transactionId == id && $0.kind != .delete && $0.id != inFlightOp }
         if !createQueued {
-            outbox.append(PendingOp(kind: .delete, transactionId: id))
+            outbox.append(PendingOp(kind: .delete, transactionId: id, notBefore: .now.addingTimeInterval(Self.undoWindow)))
         }
+        afterWrite()
+        Haptics.success()
+        show(Toast(kind: .info, message: "Deleted “\(transaction.description.isEmpty ? (category(transaction.category)?.title ?? "transaction") : transaction.description)”",
+                   actionTitle: "Undo") { [weak self] in self?.undoDelete(transaction) })
+    }
+
+    /// Seconds a delete waits before it is sent (tests set 0).
+    static var undoWindow: TimeInterval = 4.5
+
+    /// Puts a deleted row back: drops the queued delete if it hasn't gone
+    /// out yet, otherwise re-creates the row.
+    func undoDelete(_ transaction: Transaction) {
+        Haptics.tap()
+        let id = idMap[transaction.id] ?? transaction.id
+        if let index = outbox.firstIndex(where: { $0.kind == .delete && $0.transactionId == id && $0.id != inFlightOp }) {
+            outbox.remove(at: index)
+            upsert(Transaction(id: id, payload: TransactionPayload(transaction)), replacing: nil)
+        } else {
+            let localId = Transaction.localPrefix + UUID().uuidString
+            let payload = TransactionPayload(transaction)
+            upsert(Transaction(id: localId, payload: payload), replacing: nil)
+            outbox.append(PendingOp(kind: .create, transactionId: localId, payload: payload))
+        }
+        withAnimation(.snappy) { toast = nil }
         afterWrite()
     }
 
@@ -464,6 +529,15 @@ final class AppStore {
         defer { isSyncing = false; inFlightOp = nil; schedulePersist() }
 
         while let op = outbox.first {
+            if let notBefore = op.notBefore, notBefore > .now {
+                // Undo window still open: everything behind it waits too, in order.
+                let wait = notBefore.timeIntervalSinceNow + 0.1
+                Task {
+                    try? await Task.sleep(for: .seconds(wait))
+                    await self.flush()
+                }
+                return
+            }
             inFlightOp = op.id
             do {
                 switch op.kind {
@@ -480,6 +554,19 @@ final class AppStore {
                     try await api.delete("/transactions/\(idMap[op.transactionId] ?? op.transactionId)")
                 case .recurring:
                     let _: Recurring = try await api.post("/recurring", op.recurring)
+                case .listCreate:
+                    guard let list = op.list else { break }
+                    let saved: ChecklistItem = try await api.post("/\(list.rawValue)", op.item)
+                    adoptServerItemId(list, local: op.transactionId, saved: saved)
+                case .listUpdate:
+                    guard let list = op.list else { break }
+                    let target = idMap[op.transactionId] ?? op.transactionId
+                    let _: ChecklistItem = try await api.patch("/\(list.rawValue)/\(target)", op.item)
+                case .listDelete:
+                    guard let list = op.list else { break }
+                    try await api.delete("/\(list.rawValue)/\(idMap[op.transactionId] ?? op.transactionId)")
+                case .budgets:
+                    let _: Budgets = try await api.put("/settings/budgets", op.budgets)
                 }
                 outbox.removeAll { $0.id == op.id }
                 markOnline()
@@ -490,7 +577,7 @@ final class AppStore {
                 }
                 if let api = error as? APIError {
                     if api.status == 401 { sessionExpired = true; return }
-                    if api.status == 404, op.kind == .update || op.kind == .delete {
+                    if api.status == 404, [.update, .delete, .listUpdate, .listDelete].contains(op.kind) {
                         // Gone on the server (deleted elsewhere): nothing left to do.
                         outbox.removeAll { $0.id == op.id }
                         continue
@@ -544,13 +631,186 @@ final class AppStore {
         if animated { withAnimation(.smooth, apply) } else { apply() }
     }
 
+    // MARK: Budgets
+
+    /// Spent per budget key (category id, plus `total`) in a month.
+    func budgetUsage(in month: MonthKey) -> [String: Double] {
+        var spent: [String: Double] = [:]
+        for t in transactions(in: month) where t.type == .expense && counts(toward: t) {
+            spent[t.category, default: 0] += t.amount
+            spent[Budgets.totalKey, default: 0] += t.amount
+        }
+        return spent
+    }
+
+    func setBudgets(_ limits: [String: Double]) {
+        budgets = Budgets(limits: limits.filter { $0.value > 0 })
+        outbox.removeAll { $0.kind == .budgets && $0.id != inFlightOp }
+        outbox.append(PendingOp(kind: .budgets, transactionId: "", budgets: budgets))
+        afterWrite()
+    }
+
+    // MARK: Lists
+
+    func items(_ list: ChecklistKind) -> [ChecklistItem] { list == .groceries ? groceries : todos }
+
+    private func setItems(_ list: ChecklistKind, _ items: [ChecklistItem]) {
+        if list == .groceries { groceries = items } else { todos = items }
+    }
+
+    func loadLists() async {
+        async let g: Void = loadList(.groceries)
+        async let t: Void = loadList(.todo)
+        _ = await (g, t)
+    }
+
+    func loadList(_ list: ChecklistKind) async {
+        guard !demo, isOnline, !sessionExpired else { return }
+        do {
+            var rows: [ChecklistItem] = try await api.get("/\(list.rawValue)")
+            for op in outbox where op.list == list {
+                switch op.kind {
+                case .listCreate, .listUpdate:
+                    guard let item = op.item else { continue }
+                    let row = ChecklistItem(id: op.transactionId, label: item.label, checked: item.checked, category: item.category)
+                    if let index = rows.firstIndex(where: { $0.id == row.id }) { rows[index] = row } else { rows.append(row) }
+                case .listDelete:
+                    rows.removeAll { $0.id == op.transactionId }
+                default: break
+                }
+            }
+            // Keep the on-screen order for rows we already had; new ones go last.
+            let order = Dictionary(items(list).enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+            rows.sort { (order[$0.id] ?? Int.max, $0.label) < (order[$1.id] ?? Int.max, $1.label) }
+            setItems(list, rows)
+            schedulePersist()
+        } catch {
+            handle(error)
+        }
+    }
+
+    func addItem(_ list: ChecklistKind, label: String, category: String? = nil) {
+        let text = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let item = ChecklistItem(id: Transaction.localPrefix + UUID().uuidString, label: text, checked: false, category: category)
+        withAnimation(.snappy) { setItems(list, [item] + items(list)) }
+        outbox.append(PendingOp(kind: .listCreate, transactionId: item.id, list: list, item: item.payload))
+        afterWrite()
+    }
+
+    func updateItem(_ list: ChecklistKind, _ item: ChecklistItem) {
+        let id = idMap[item.id] ?? item.id
+        var updated = item
+        updated.id = id
+        withAnimation(.snappy) {
+            setItems(list, items(list).map { $0.id == item.id || $0.id == id ? updated : $0 })
+        }
+        if let index = outbox.firstIndex(where: {
+            $0.transactionId == id && ($0.kind == .listCreate || $0.kind == .listUpdate) && $0.id != inFlightOp
+        }) {
+            outbox[index].item = updated.payload
+        } else {
+            outbox.append(PendingOp(kind: .listUpdate, transactionId: id, list: list, item: updated.payload))
+        }
+        afterWrite()
+    }
+
+    func toggle(_ list: ChecklistKind, _ item: ChecklistItem) {
+        Haptics.select()
+        var flipped = item
+        flipped.checked.toggle()
+        updateItem(list, flipped)
+    }
+
+    func deleteItems(_ list: ChecklistKind, _ doomed: [ChecklistItem]) {
+        let ids = Set(doomed.map { idMap[$0.id] ?? $0.id })
+        withAnimation(.snappy) { setItems(list, items(list).filter { !ids.contains($0.id) }) }
+        for id in ids {
+            let createQueued = outbox.contains { $0.transactionId == id && $0.kind == .listCreate && $0.id != inFlightOp }
+            outbox.removeAll { $0.transactionId == id && $0.kind != .listDelete && $0.id != inFlightOp }
+            if !createQueued { outbox.append(PendingOp(kind: .listDelete, transactionId: id, list: list)) }
+        }
+        afterWrite()
+    }
+
+    private func adoptServerItemId(_ list: ChecklistKind, local: String, saved: ChecklistItem) {
+        idMap[local] = saved.id
+        for index in outbox.indices where outbox[index].transactionId == local {
+            outbox[index].transactionId = saved.id
+        }
+        setItems(list, items(list).map { row in
+            guard row.id == local else { return row }
+            var swapped = row
+            swapped.id = saved.id
+            return swapped
+        })
+    }
+
+    // MARK: Suggestions
+
+    struct Suggestion: Identifiable, Hashable {
+        var id: String { text }
+        let text: String
+        let category: String
+        let amount: Double
+    }
+
+    /// Past descriptions matching what's typed, most used first; each brings
+    /// the category it usually goes with and its last amount.
+    func suggestions(for query: String, type: TransactionType, limit: Int = 4) -> [Suggestion] {
+        let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard needle.count >= 1 else { return [] }
+        var seen: [String: (count: Int, categories: [String: Int], last: Transaction)] = [:]
+        for t in allTransactions where t.type == type && !t.description.isEmpty {
+            let key = t.description.trimmingCharacters(in: .whitespaces)
+            let lower = key.lowercased()
+            guard lower.contains(needle), lower != needle else { continue }
+            var entry = seen[lower] ?? (0, [:], t)
+            entry.count += 1
+            entry.categories[t.category, default: 0] += 1
+            seen[lower] = entry   // allTransactions is newest first, so `last` stays the newest
+        }
+        return seen.values
+            .sorted {
+                let aPrefix = $0.last.description.lowercased().hasPrefix(needle)
+                let bPrefix = $1.last.description.lowercased().hasPrefix(needle)
+                return aPrefix != bPrefix ? aPrefix : $0.count > $1.count
+            }
+            .prefix(limit)
+            .map { entry in
+                Suggestion(text: entry.last.description,
+                           category: entry.categories.max { $0.value < $1.value }?.key ?? entry.last.category,
+                           amount: entry.last.amount)
+            }
+    }
+
     // MARK: Recurring
 
-    /// Port of `syncRecurring` in `src/services/recurring.ts`: creates the
-    /// transactions due since each template's `lastPeriod`, up to this month.
-    /// `lastPeriod` is the idempotency guard, so running it twice creates nothing.
+    /// Asks the server to generate the recurring transactions due
+    /// (`POST /recurring/sync`, row-locked, so concurrent clients can't double
+    /// a month). Older servers lack the route: fall back to doing it here.
     func syncRecurring() async {
         guard !demo, isOnline, !sessionExpired else { return }
+        struct Result: Decodable { let created: Int }
+        struct Empty: Encodable {}
+        do {
+            let result: Result = try await api.post("/recurring/sync", Empty())
+            if result.created > 0 { await recurringCreated(result.created) }
+        } catch let error as APIError where error.status == 404 {
+            await syncRecurringLocally()
+        } catch {
+            handle(error)
+        }
+    }
+
+    private func recurringCreated(_ created: Int) async {
+        for year in byYear.keys { await loadYear(year, force: true) }
+        show(.success("\(created) recurring transaction\(created == 1 ? "" : "s") added"))
+    }
+
+    /// Port of `syncRecurring` in `src/services/recurring.ts`, for servers
+    /// without the sync route. `lastPeriod` is the idempotency guard.
+    private func syncRecurringLocally() async {
         do {
             let templates: [Recurring] = try await api.get("/recurring")
             let now = Date.now
@@ -584,10 +844,7 @@ final class AppStore {
                 let _: Recurring = try await api.put("/recurring/\(id)", template)
                 created += pending.count
             }
-            if created > 0 {
-                for year in byYear.keys { await loadYear(year, force: true) }
-                show(.success("\(created) recurring transaction\(created == 1 ? "" : "s") added"))
-            }
+            if created > 0 { await recurringCreated(created) }
         } catch {
             handle(error)
         }
@@ -605,7 +862,7 @@ final class AppStore {
         withAnimation(.snappy) { self.toast = toast }
         let id = toast.id
         Task {
-            try? await Task.sleep(for: .seconds(2.6))
+            try? await Task.sleep(for: .seconds(toast.action == nil ? 2.6 : Self.undoWindow))
             if self.toast?.id == id { withAnimation(.snappy) { self.toast = nil } }
         }
     }
@@ -662,8 +919,35 @@ struct Toast: Identifiable, Equatable {
     let id = UUID()
     let kind: Kind
     let message: String
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+
+    static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
 
     static func success(_ message: String) -> Toast { Toast(kind: .success, message: message) }
     static func error(_ message: String) -> Toast { Toast(kind: .error, message: message) }
     static func info(_ message: String) -> Toast { Toast(kind: .info, message: message) }
+}
+
+/// A save that pushed a budget past 80% or 100% this month.
+struct BudgetAlert {
+    let message: String
+    let over: Bool
+
+    @MainActor
+    static func crossed(before: [String: Double], after: [String: Double], limits: [String: Double],
+                        category: String, store: AppStore) -> BudgetAlert? {
+        for key in [category, Budgets.totalKey] {
+            guard let limit = limits[key], limit > 0 else { continue }
+            let was = (before[key] ?? 0) / limit, now = (after[key] ?? 0) / limit
+            let name = key == Budgets.totalKey ? "Monthly budget" : (store.category(key)?.title ?? "Budget")
+            if was < 1, now >= 1 {
+                return BudgetAlert(message: "\(name) is over by \(Money.compact((after[key] ?? 0) - limit))", over: true)
+            }
+            if was < 0.8, now >= 0.8 {
+                return BudgetAlert(message: "\(name) at \(Money.percent(now)) · \(Money.compact(limit - (after[key] ?? 0))) left", over: false)
+            }
+        }
+        return nil
+    }
 }

@@ -32,7 +32,7 @@ struct StatsView: View {
     private var header: some View {
         VStack(spacing: 14) {
             HStack {
-                Text("Statistics").font(.system(size: 30, weight: .semibold)).tracking(-0.6)
+                Text("Statistics").font(.app(30, .semibold)).tracking(-0.6)
                 Spacer()
                 pillToggle(Scope.allCases, selection: $scope) { $0.rawValue }
             }
@@ -56,8 +56,8 @@ struct StatsView: View {
                     selection.wrappedValue = option
                 } label: {
                     Text(label(option))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(on ? Theme.ink : Theme.ink2)
+                        .font(.app(14, .semibold))
+                        .foregroundStyle(on ? Theme.onLime : Theme.ink2)
                         .padding(.horizontal, 14)
                         .frame(height: 34)
                         .background { if on { Capsule().fill(Theme.lime) } }
@@ -72,13 +72,13 @@ struct StatsView: View {
     private var yearSwitcher: some View {
         HStack(spacing: 4) {
             Button { year -= 1; Haptics.select() } label: { Image(systemName: "chevron.left").frame(width: 30, height: 30) }
-            Text(String(year)).font(.system(size: 15, weight: .semibold)).frame(minWidth: 60)
+            Text(String(year)).font(.app(15, .semibold)).frame(minWidth: 60)
                 .contentTransition(.numericText(value: Double(year)))
             Button { year += 1; Haptics.select() } label: { Image(systemName: "chevron.right").frame(width: 30, height: 30) }
                 .disabled(year >= MonthKey.current.year)
                 .opacity(year >= MonthKey.current.year ? 0.3 : 1)
         }
-        .font(.system(size: 13, weight: .bold))
+        .font(.app(13, .bold))
         .foregroundStyle(Theme.ink)
         .padding(.horizontal, 6)
         .frame(height: 40)
@@ -132,13 +132,13 @@ struct StatsView: View {
                 .chartBackground { _ in
                     VStack(spacing: 4) {
                         Text(selected?.category?.title ?? (kind == .expense ? "Spent" : "Received"))
-                            .font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink2)
+                            .font(.app(14, .medium)).foregroundStyle(Theme.ink2)
                             .lineLimit(1)
                         Text(Money.format(selected?.total ?? total))
                             .font(.display(24, .semibold)).foregroundStyle(Theme.ink)
                             .contentTransition(.numericText())
                         if let selected, total > 0 {
-                            Text(Money.percent(selected.total / total)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink3)
+                            Text(Money.percent(selected.total / total)).font(.app(13, .semibold)).foregroundStyle(Theme.ink3)
                         }
                     }
                     .frame(maxWidth: 150)
@@ -185,11 +185,11 @@ struct StatsView: View {
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Spending pace").font(.system(size: 17, weight: .semibold))
+                    Text("Spending pace").font(.app(17, .semibold))
                     Text(then > 0
                          ? "\(now <= then ? "Below" : "Above") \(month.previous.name) by \(Money.compact(abs(now - then)))"
                          : "Cumulative, day by day")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.app(13, .medium))
                         .foregroundStyle(then > 0 && now > then ? Theme.expense : Theme.ink2)
                 }
                 Spacer()
@@ -214,14 +214,14 @@ struct StatsView: View {
             .chartXScale(domain: 1...31)
             .chartXAxis {
                 AxisMarks(values: [1, 8, 15, 22, 29]) { _ in
-                    AxisValueLabel().font(.system(size: 11)).foregroundStyle(Theme.ink3)
+                    AxisValueLabel().font(.app(11)).foregroundStyle(Theme.ink3)
                 }
             }
             .chartYAxis {
                 AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
                     AxisGridLine().foregroundStyle(Theme.line)
                     AxisValueLabel {
-                        if let v = value.as(Double.self) { Text(Money.compact(v)).font(.system(size: 11)).foregroundStyle(Theme.ink3) }
+                        if let v = value.as(Double.self) { Text(Money.compact(v)).font(.app(11)).foregroundStyle(Theme.ink3) }
                     }
                 }
             }
@@ -237,14 +237,14 @@ struct StatsView: View {
     private func legend(_ color: Color, _ title: String, dashed: Bool) -> some View {
         HStack(spacing: 6) {
             Capsule().fill(color).frame(width: 16, height: 3).opacity(dashed ? 0.6 : 1)
-            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink2)
+            Text(title).font(.app(12, .medium)).foregroundStyle(Theme.ink2)
         }
     }
 
     private func breakdown(_ data: [Slice], total: Double) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if !data.isEmpty {
-                Text("By category").font(.system(size: 17, weight: .semibold)).padding(.bottom, 8)
+                Text("By category").font(.app(17, .semibold)).padding(.bottom, 8)
                 ForEach(data) { slice in
                     Button {
                         Haptics.tap()
@@ -256,7 +256,7 @@ struct StatsView: View {
                             CategoryAvatar(category: slice.category, size: 42)
                             VStack(alignment: .leading, spacing: 7) {
                                 HStack {
-                                    Text(slice.category?.title ?? "Other").font(.system(size: 15, weight: .semibold))
+                                    Text(slice.category?.title ?? "Other").font(.app(15, .semibold))
                                     Spacer()
                                     Text(Money.format(slice.total)).font(.display(15, .semibold))
                                 }
@@ -269,7 +269,7 @@ struct StatsView: View {
                                 .frame(height: 6)
                             }
                             Text(total > 0 ? Money.percent(slice.total / total) : "–")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.app(13, .semibold))
                                 .foregroundStyle(Theme.ink3)
                                 .frame(width: 40, alignment: .trailing)
                         }
@@ -304,7 +304,7 @@ struct StatsView: View {
 
     private func kpi(_ title: String, _ value: String, _ tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink2)
+            Text(title).font(.app(13, .medium)).foregroundStyle(Theme.ink2)
             Text(value).font(.display(22, .semibold)).foregroundStyle(tint).lineLimit(1).minimumScaleFactor(0.6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -322,18 +322,18 @@ struct StatsView: View {
                             total: inMonth.filter { $0.type == .expense }.reduce(0) { $0 + $1.amount }))
         }
         return VStack(alignment: .leading, spacing: 14) {
-            Text("Month by month").font(.system(size: 17, weight: .semibold))
+            Text("Month by month").font(.app(17, .semibold))
             Chart(bars) { bar in
                 BarMark(x: .value("Month", bar.index), y: .value("Total", bar.total), width: .fixed(8))
                     .foregroundStyle(by: .value("Kind", bar.kind))
                     .position(by: .value("Kind", bar.kind), axis: .horizontal, span: .ratio(0.7))
                     .cornerRadius(4)
             }
-            .chartForegroundStyleScale(["Income": Theme.lime.mix(with: Theme.income, by: 0.35), "Expenses": Theme.ink])
+            .chartForegroundStyleScale(["Income": Theme.lime.mix(with: Theme.income, by: 0.35), "Expenses": Theme.ink2])
             .chartXAxis {
                 AxisMarks(values: Array(0..<12)) { value in
                     AxisValueLabel {
-                        if let i = value.as(Int.self) { Text(String(DateFormatting.months[i].prefix(1))).font(.system(size: 11)).foregroundStyle(Theme.ink3) }
+                        if let i = value.as(Int.self) { Text(String(DateFormatting.months[i].prefix(1))).font(.app(11)).foregroundStyle(Theme.ink3) }
                     }
                 }
             }
@@ -341,7 +341,7 @@ struct StatsView: View {
                 AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
                     AxisGridLine().foregroundStyle(Theme.line)
                     AxisValueLabel {
-                        if let v = value.as(Double.self) { Text(Money.compact(v)).font(.system(size: 11)).foregroundStyle(Theme.ink3) }
+                        if let v = value.as(Double.self) { Text(Money.compact(v)).font(.app(11)).foregroundStyle(Theme.ink3) }
                     }
                 }
             }
@@ -356,23 +356,23 @@ struct StatsView: View {
         let total = rows.reduce(0) { $0 + $1.amount }
         let months = max(1, year == MonthKey.current.year ? MonthKey.current.month : 12)
         return VStack(alignment: .leading, spacing: 4) {
-            Text("Top spending").font(.system(size: 17, weight: .semibold)).padding(.bottom, 8)
+            Text("Top spending").font(.app(17, .semibold)).padding(.bottom, 8)
             if data.isEmpty {
-                Text("No expenses in \(String(year)).").font(.system(size: 14)).foregroundStyle(Theme.ink2)
+                Text("No expenses in \(String(year)).").font(.app(14)).foregroundStyle(Theme.ink2)
             }
             ForEach(Array(data)) { slice in
                 HStack(spacing: 14) {
                     CategoryAvatar(category: slice.category, size: 42)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(slice.category?.title ?? "Other").font(.system(size: 15, weight: .semibold))
+                        Text(slice.category?.title ?? "Other").font(.app(15, .semibold))
                         Text("\(Money.compact(slice.total / Double(months))) / month")
-                            .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink2)
+                            .font(.app(13, .medium)).foregroundStyle(Theme.ink2)
                     }
                     Spacer()
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(Money.compact(slice.total)).font(.display(15, .semibold))
                         Text(total > 0 ? Money.percent(slice.total / total) : "–")
-                            .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink3)
+                            .font(.app(13, .medium)).foregroundStyle(Theme.ink3)
                     }
                 }
                 .padding(.vertical, 8)

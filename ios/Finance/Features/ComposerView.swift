@@ -19,7 +19,6 @@ struct ComposerView: View {
     @State private var tagId: String?
     @State private var repeatMonthly = false
     @State private var saving = false
-    @State private var confirmDelete = false
     @FocusState private var noteFocused: Bool
 
     init(composer: Composer) {
@@ -70,7 +69,7 @@ struct ComposerView: View {
             VStack(spacing: 10) {
                 amountDisplay
                 Text(type == .expense ? "How much did you spend?" : "How much came in?")
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.app(15, .medium))
                     .foregroundStyle(Theme.ink2)
             }
             .frame(maxWidth: .infinity)
@@ -87,7 +86,7 @@ struct ComposerView: View {
                         amountText = Keypad.text(for: amount + Double(n))
                     } label: {
                         Text("+\(n)")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.app(15, .semibold))
                             .foregroundStyle(Theme.ink)
                             .frame(maxWidth: .infinity, minHeight: 38)
                             .background(Theme.surface, in: Capsule())
@@ -127,8 +126,8 @@ struct ComposerView: View {
                     }
                 } label: {
                     Text(option.label)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(type == option ? Theme.ink : Theme.ink2)
+                        .font(.app(15, .semibold))
+                        .foregroundStyle(type == option ? Theme.onLime : Theme.ink2)
                         .padding(.horizontal, 18)
                         .frame(height: 38)
                         .background {
@@ -180,7 +179,7 @@ struct ComposerView: View {
                 } label: { RoundIcon(symbol: "chevron.left", size: 44) }
                 Spacer()
                 Text(isEditing ? "Edit \(type.label.lowercased())" : "New \(type.label.lowercased())")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.app(18, .semibold))
                 Spacer()
                 Button { dismiss() } label: { RoundIcon(symbol: "xmark", size: 44) }
             }
@@ -202,7 +201,7 @@ struct ComposerView: View {
             .scrollIndicators(.hidden)
 
             Button(action: save) {
-                if saving { ProgressView().tint(Theme.ink) }
+                if saving { ProgressView().tint(Theme.onLime) }
                 else { Text(isEditing ? "Save changes" : "Add \(type.label.lowercased())") }
             }
             .buttonStyle(PrimaryButtonStyle())
@@ -211,16 +210,6 @@ struct ComposerView: View {
             .padding(.top, 10)
             .padding(.bottom, 8)
             .background(Theme.canvas)
-        }
-        .confirmationDialog("Delete this transaction?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                guard let t = composer.editing else { return }
-                Haptics.success()
-                dismiss()
-                store.delete(t)
-            }
-        } message: {
-            Text("This can't be undone.")
         }
     }
 
@@ -233,7 +222,7 @@ struct ComposerView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(type == .expense ? "You spent" : "You received")
-                        .font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink2)
+                        .font(.app(14, .medium)).foregroundStyle(Theme.ink2)
                     AmountView(value: amount, size: 32)
                 }
                 Spacer()
@@ -247,10 +236,10 @@ struct ComposerView: View {
     private var categoryGrid: some View {
         let options = store.categories(for: type)
         return VStack(alignment: .leading, spacing: 14) {
-            Text("Category").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
+            Text("Category").font(.app(15, .semibold)).foregroundStyle(Theme.ink)
             if options.isEmpty {
                 Text("No \(type.label.lowercased()) categories yet. Add them from the web app.")
-                    .font(.system(size: 14)).foregroundStyle(Theme.ink2)
+                    .font(.app(14)).foregroundStyle(Theme.ink2)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 14) {
                 ForEach(options) { category in
@@ -265,8 +254,8 @@ struct ComposerView: View {
                                 .overlay(alignment: .bottomTrailing) {
                                     if selected {
                                         Image(systemName: "checkmark")
-                                            .font(.system(size: 10, weight: .heavy))
-                                            .foregroundStyle(Theme.ink)
+                                            .font(.app(10, .heavy))
+                                            .foregroundStyle(Theme.onLime)
                                             .frame(width: 20, height: 20)
                                             .background(Theme.lime, in: Circle())
                                             .offset(x: 4, y: 4)
@@ -274,7 +263,7 @@ struct ComposerView: View {
                                     }
                                 }
                             Text(category.title)
-                                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                .font(.app(12, selected ? .semibold : .medium))
                                 .foregroundStyle(selected ? Theme.ink : Theme.ink2)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
@@ -295,7 +284,9 @@ struct ComposerView: View {
                 TextField("", text: $note, prompt: Text("Description").foregroundStyle(Theme.ink3))
                     .focused($noteFocused)
                     .submitLabel(.done)
+                    .autocorrectionDisabled()
             }
+            if noteFocused { suggestionStrip }
             Divider().padding(.leading, 52)
             row("calendar") {
                 HStack(spacing: 8) {
@@ -316,7 +307,7 @@ struct ComposerView: View {
                         Text(store.tag(tagId)?.name ?? "Add a tag")
                             .foregroundStyle(tagId == nil ? Theme.ink3 : Theme.ink)
                         Spacer()
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ink3)
+                        Image(systemName: "chevron.up.chevron.down").font(.app(12, .semibold)).foregroundStyle(Theme.ink3)
                     }
                 }
             }
@@ -327,16 +318,55 @@ struct ComposerView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Repeat monthly").foregroundStyle(Theme.ink)
                             Text("On day \(Calendar.current.component(.day, from: date)) of every month")
-                                .font(.system(size: 12)).foregroundStyle(Theme.ink2)
+                                .font(.app(12)).foregroundStyle(Theme.ink2)
                         }
                     }
                     .tint(Theme.income)
                 }
             }
         }
-        .font(.system(size: 16, weight: .medium))
+        .font(.app(16, .medium))
         .padding(.vertical, 4)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+    }
+
+    /// Past descriptions as you type: one tap fills the text and the usual
+    /// category (and the amount, if none was typed).
+    @ViewBuilder
+    private var suggestionStrip: some View {
+        let hits = store.suggestions(for: note, type: type)
+        if !hits.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(hits) { hit in
+                        Button {
+                            Haptics.select()
+                            note = hit.text
+                            withAnimation(.snappy) { categoryId = hit.category }
+                            if amount <= 0 { amountText = Keypad.text(for: hit.amount) }
+                            noteFocused = false
+                        } label: {
+                            HStack(spacing: 6) {
+                                CategoryAvatar(category: store.category(hit.category), size: 22)
+                                Text(hit.text).lineLimit(1)
+                                Text(Money.compact(hit.amount)).foregroundStyle(Theme.ink3)
+                            }
+                            .font(.app(14, .medium))
+                            .foregroundStyle(Theme.ink)
+                            .padding(.leading, 6)
+                            .padding(.trailing, 12)
+                            .frame(height: 34)
+                            .background(Theme.well, in: Capsule())
+                        }
+                        .buttonStyle(.pressable)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .scrollIndicators(.hidden)
+            .padding(.bottom, 10)
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        }
     }
 
     private func quickDate(_ title: String, _ value: Date) -> some View {
@@ -346,8 +376,8 @@ struct ComposerView: View {
             date = value
         } label: {
             Text(title)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.ink)
+                .font(.app(13, .semibold))
+                .foregroundStyle(selected ? Theme.onLime : Theme.ink)
                 .padding(.horizontal, 11)
                 .frame(height: 30)
                 .background(selected ? Theme.lime : Theme.well, in: Capsule())
@@ -357,7 +387,7 @@ struct ComposerView: View {
 
     private func row<Content: View>(_ symbol: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: 14) {
-            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink2).frame(width: 22)
+            Image(systemName: symbol).font(.app(15, .semibold)).foregroundStyle(Theme.ink2).frame(width: 22)
             content()
         }
         .padding(.horizontal, 16)
@@ -365,9 +395,14 @@ struct ComposerView: View {
     }
 
     private var deleteButton: some View {
-        Button(role: .destructive) { confirmDelete = true } label: {
+        Button(role: .destructive) {
+            // No confirm: the toast offers Undo for a few seconds instead.
+            guard let t = composer.editing else { return }
+            dismiss()
+            store.delete(t)
+        } label: {
             Label("Delete transaction", systemImage: "trash")
-                .font(.system(size: 16, weight: .semibold))
+                .font(.app(16, .semibold))
                 .foregroundStyle(Theme.expense)
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .background(Theme.expense.opacity(0.08), in: Capsule())
@@ -387,10 +422,15 @@ struct ComposerView: View {
             recurringId: composer.editing?.recurringId,
             createdAt: composer.editing?.createdAt ?? Date.now.timeIntervalSince1970 * 1000)
         // Applied locally at once and queued; the outbox syncs it now or later.
-        store.save(payload, editing: composer.editing, repeatMonthly: repeatMonthly)
-        Haptics.success()
+        let alert = store.save(payload, editing: composer.editing, repeatMonthly: repeatMonthly)
         let done = isEditing ? "Saved" : "\(type.label) added"
-        store.show(store.isOnline ? .success(done) : .info("\(done) · syncs when online"))
+        if let alert {
+            Haptics.warning()
+            store.show(alert.over ? .error(alert.message) : .info(alert.message))
+        } else {
+            Haptics.success()
+            store.show(store.isOnline ? .success(done) : .info("\(done) · syncs when online"))
+        }
         dismiss()
     }
 }
@@ -407,8 +447,8 @@ struct Keypad: View {
             ForEach(keys, id: \.self) { key in
                 Button { press(key) } label: {
                     Group {
-                        if key == "⌫" { Image(systemName: "delete.left").font(.system(size: 22, weight: .medium)) }
-                        else { Text(key).font(.system(size: 28, weight: .medium)) }
+                        if key == "⌫" { Image(systemName: "delete.left").font(.app(22, .medium)) }
+                        else { Text(key).font(.app(28, .medium)) }
                     }
                     .foregroundStyle(Theme.ink)
                     .frame(maxWidth: .infinity, minHeight: 58)

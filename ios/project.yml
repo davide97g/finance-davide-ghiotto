@@ -9,14 +9,27 @@ settings:
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: DA596D32QB
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "3"
 targets:
   Finance:
     type: application
     platform: iOS
     sources:
       - path: Finance
+    dependencies:
+      - target: FinanceWidgets
+    entitlements:
+      path: Support/Finance.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.it.davideghiotto.finance
+    info:
+      path: Support/Finance-Info.plist
+      properties:
+        CFBundleURLTypes:
+          - CFBundleURLName: it.davideghiotto.finance
+            CFBundleURLSchemes: [finance]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: it.davideghiotto.finance
@@ -27,10 +40,35 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Finance
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
-        INFOPLIST_KEY_UIUserInterfaceStyle: Light
         INFOPLIST_KEY_NSFaceIDUsageDescription: Unlock Finance with Face ID.
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         ENABLE_PREVIEWS: YES
+  FinanceWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: FinanceWidgets
+      - path: Finance/Core/Models.swift
+      - path: Finance/Core/Persistence.swift
+      - path: Finance/Design/Theme.swift
+    entitlements:
+      path: Support/FinanceWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.it.davideghiotto.finance
+    info:
+      path: Support/FinanceWidgets-Info.plist
+      properties:
+        CFBundleDisplayName: Finance
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: it.davideghiotto.finance.widgets
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
   FinanceTests:
     type: bundle.unit-test
     platform: iOS

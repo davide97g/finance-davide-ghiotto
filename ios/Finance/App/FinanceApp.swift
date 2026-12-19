@@ -2,21 +2,22 @@ import SwiftUI
 
 @main
 struct FinanceApp: App {
-    @State private var store = AppStore()
-    @State private var router = Router()
+    @State private var store = AppStore.shared
+    @State private var router = Router.shared
+    @AppStorage(Appearance.key) private var appearance: Appearance = .system
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(store)
                 .environment(router)
-                .preferredColorScheme(.light)
+                .preferredColorScheme(appearance.scheme)
                 .tint(Theme.ink)
         }
     }
 }
 
-enum Tab: Hashable { case home, activity, stats, profile }
+enum Tab: Hashable { case home, activity, stats, lists }
 
 /// What the composer sheet opens on: a new transaction of a type, or an edit.
 struct Composer: Identifiable {
@@ -29,9 +30,13 @@ struct Composer: Identifiable {
 @MainActor
 @Observable
 final class Router {
+    static let shared = Router()
+
     var tab: Tab = .home
     var month: MonthKey = .current
     var composer: Composer?
+    var showProfile = false
+    var showBudgets = false
     /// Set by Stats when a category is tapped; Activity applies and clears it.
     var activityCategory: String?
     var activityType: TransactionType?
@@ -42,7 +47,8 @@ final class Router {
         switch UserDefaults.standard.string(forKey: "initialTab") {
         case "activity": tab = .activity
         case "stats": tab = .stats
-        case "profile": tab = .profile
+        case "lists": tab = .lists
+        case "profile": showProfile = true
         default: break
         }
         if let mode = UserDefaults.standard.string(forKey: "composer") {
@@ -60,6 +66,7 @@ final class Router {
 
 struct RootView: View {
     @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -105,6 +112,14 @@ struct RootView: View {
             }
         } message: {
             Text("Next time, open Finance with a glance. Your password stays the fallback, and you can change this in Profile.")
+        }
+        .onOpenURL { url in
+            // finance://add[?type=income] from the widget; finance://home just opens.
+            guard url.scheme == "finance", url.host == "add" else { return }
+            let income = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "type" }?.value == "income"
+            router.tab = .home
+            router.composer = Composer(type: income ? .earning : .expense)
         }
         .onChange(of: scenePhase) { _, phase in
             guard store.phase == .signedIn else { return }

@@ -10,7 +10,7 @@ struct MainView: View {
             HomeView().tag(Tab.home).toolbar(.hidden, for: .tabBar)
             ActivityView().tag(Tab.activity).toolbar(.hidden, for: .tabBar)
             StatsView().tag(Tab.stats).toolbar(.hidden, for: .tabBar)
-            ProfileView().tag(Tab.profile).toolbar(.hidden, for: .tabBar)
+            ListsView().tag(Tab.lists).toolbar(.hidden, for: .tabBar)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { TabBar() }
         .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -18,6 +18,21 @@ struct MainView: View {
             ComposerView(composer: composer)
                 .presentationDragIndicator(.hidden)
                 .presentationCornerRadius(34)
+        }
+        .sheet(isPresented: $router.showProfile) {
+            NavigationStack { ProfileView() }
+                .presentationCornerRadius(34)
+        }
+        .sheet(isPresented: $router.showBudgets) {
+            NavigationStack {
+                BudgetsView()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { router.showBudgets = false } label: { Image(systemName: "xmark") }
+                        }
+                    }
+            }
+            .presentationCornerRadius(34)
         }
         .task(id: router.month) { await store.ensure(router.month) }
     }
@@ -34,7 +49,7 @@ struct TabBar: View {
         (.home, "Home", "house"),
         (.activity, "Activity", "list.bullet.rectangle.portrait"),
         (.stats, "Stats", "chart.pie"),
-        (.profile, "Profile", "person"),
+        (.lists, "Lists", "checklist"),
     ]
 
     var body: some View {
@@ -70,29 +85,29 @@ struct TabBar: View {
             withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) { router.tab = tab }
         } label: {
             HStack(spacing: 7) {
-                Image(systemName: selected ? "\(symbol).fill" : symbol)
-                    .font(.system(size: 18, weight: .semibold))
+                Image(systemName: selected && UIImage(systemName: "\(symbol).fill") != nil ? "\(symbol).fill" : symbol)
+                    .font(.app(18, .semibold))
                     .symbolEffect(.bounce.down, value: selected)
                     .contentTransition(.symbolEffect(.replace))
                 if selected {
                     Text(title)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.app(14, .semibold))
                         .lineLimit(1)
                         .fixedSize()
                         .transition(.asymmetric(insertion: .push(from: .leading).combined(with: .opacity),
                                                 removal: .opacity))
                 }
             }
-            .foregroundStyle(selected ? Theme.lime : Theme.ink2)
+            .foregroundStyle(selected ? Theme.onPill : Theme.ink2)
             .padding(.horizontal, selected ? 16 : 0)
             .frame(maxWidth: selected ? nil : .infinity)
             .frame(height: 50)
             .background {
                 if selected {
                     Capsule()
-                        .fill(Theme.ink)
+                        .fill(Theme.pill)
                         .matchedGeometryEffect(id: "pill", in: selection)
-                        .shadow(color: Theme.ink.opacity(0.25), radius: 8, y: 3)
+                        .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
                 }
             }
             .contentShape(Capsule())
@@ -115,15 +130,15 @@ private struct AddButton: View {
             router.composer = Composer(type: .expense)
         } label: {
             Image(systemName: "plus")
-                .font(.system(size: 24, weight: .bold))
-                .foregroundStyle(Theme.ink)
+                .font(.app(24, .bold))
+                .foregroundStyle(Theme.onLime)
                 .symbolEffect(.bounce, value: bounce)
                 .frame(width: 62, height: 62)
                 .background {
                     Circle()
                         .fill(LinearGradient(colors: [Theme.lime.mix(with: .white, by: 0.25), Theme.lime],
                                              startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .overlay(Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1))
+                        .overlay(Circle().strokeBorder(.white.opacity(0.55), lineWidth: 1))
                         .shadow(color: Theme.lime.mix(with: Theme.ink, by: 0.2).opacity(0.45), radius: 14, y: 6)
                 }
         }
@@ -142,13 +157,13 @@ extension View {
     @ViewBuilder
     func glassCapsule() -> some View {
         if #available(iOS 26.0, *) {
-            self.glassEffect(.regular.tint(.white.opacity(0.35)).interactive(), in: .capsule)
+            self.glassEffect(.regular.tint(Theme.surface.opacity(0.35)).interactive(), in: .capsule)
                 .shadow(color: .black.opacity(0.08), radius: 18, y: 8)
         } else {
             self.background {
                 Capsule().fill(.ultraThinMaterial)
-                    .overlay(Capsule().fill(.white.opacity(0.55)))
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.8), lineWidth: 1))
+                    .overlay(Capsule().fill(Theme.surface.opacity(0.55)))
+                    .overlay(Capsule().strokeBorder(Theme.rim, lineWidth: 1))
                     .shadow(color: .black.opacity(0.10), radius: 18, y: 8)
             }
         }
@@ -172,7 +187,7 @@ struct MonthSwitcher: View {
                 }
             } label: {
                 Text(compact ? "\(router.month.short) \(router.month.yearString)" : router.month.title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.app(15, .semibold))
                     .lineLimit(1)
                     .fixedSize()
                     .contentTransition(.numericText())
@@ -184,7 +199,7 @@ struct MonthSwitcher: View {
             .disabled(router.month >= .current)
             .opacity(router.month >= .current ? 0.3 : 1)
         }
-        .font(.system(size: 13, weight: .bold))
+        .font(.app(13, .bold))
         .foregroundStyle(Theme.ink)
         .padding(.horizontal, 6)
         .frame(height: 40)

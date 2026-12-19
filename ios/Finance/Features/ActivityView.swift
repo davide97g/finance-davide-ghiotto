@@ -6,7 +6,6 @@ struct ActivityView: View {
     @State private var query = ""
     @State private var type: TransactionType?
     @State private var categoryId: String?
-    @State private var pendingDelete: Transaction?
     @FocusState private var searching: Bool
 
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -42,7 +41,7 @@ struct ActivityView: View {
                                 .listRowSeparator(.hidden)
                                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                                 .swipeActions(edge: .trailing) {
-                                    Button { pendingDelete = transaction } label: { Label("Delete", systemImage: "trash") }
+                                    Button(role: .destructive) { store.delete(transaction) } label: { Label("Delete", systemImage: "trash") }
                                         .tint(Theme.expense)
                                     Button { router.composer = Composer(type: transaction.type, editing: transaction) } label: {
                                         Label("Edit", systemImage: "pencil")
@@ -66,14 +65,6 @@ struct ActivityView: View {
             .refreshable { await store.refresh() }
         }
         .background(Theme.canvas)
-        .confirmationDialog("Delete this transaction?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                if let t = pendingDelete { Haptics.success(); store.delete(t) }
-                pendingDelete = nil
-            }
-        } message: {
-            if let t = pendingDelete { Text("\(t.description.isEmpty ? "Transaction" : t.description) · \(Money.format(t.amount))") }
-        }
         .onAppear(perform: applyRouterFilter)
         .onChange(of: router.activityCategory) { _, _ in applyRouterFilter() }
         .task(id: isSearching) {
@@ -87,7 +78,7 @@ struct ActivityView: View {
     private var header: some View {
         VStack(spacing: 14) {
             HStack {
-                Text("Activity").font(.system(size: 30, weight: .semibold)).tracking(-0.6)
+                Text("Activity").font(.app(30, .semibold)).tracking(-0.6)
                 Spacer()
                 if !isSearching { MonthSwitcher(compact: true) }
             }
@@ -103,7 +94,7 @@ struct ActivityView: View {
                     }
                 }
             }
-            .font(.system(size: 16))
+            .font(.app(16))
             .padding(.horizontal, 16)
             .frame(height: 48)
             .background(Theme.surface, in: Capsule())
@@ -140,10 +131,10 @@ struct ActivityView: View {
             HStack(spacing: 6) {
                 if let selected { Circle().fill(Color.named(selected.color) ?? Theme.ink2).frame(width: 8, height: 8) }
                 Text(selected.map { "\($0.emoji ?? "") \($0.title)".trimmingCharacters(in: .whitespaces) } ?? "Category")
-                Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold))
+                Image(systemName: "chevron.down").font(.app(11, .bold))
             }
-            .font(.system(size: 15, weight: selected == nil ? .medium : .semibold))
-            .foregroundStyle(Theme.ink)
+            .font(.app(15, selected == nil ? .medium : .semibold))
+            .foregroundStyle(selected == nil ? Theme.ink : Theme.onLime)
             .padding(.horizontal, 16)
             .frame(height: 40)
             .background(selected == nil ? Theme.surface : Theme.lime, in: Capsule())
@@ -199,7 +190,7 @@ struct ActivityView: View {
 
     private func stat(_ title: String, _ value: Double?, _ tint: Color, count: Int = 0) -> some View {
         VStack(spacing: 3) {
-            Text(title.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.6).foregroundStyle(Theme.ink3)
+            Text(title.uppercased()).font(.app(11, .semibold)).tracking(0.6).foregroundStyle(Theme.ink3)
             Text(value.map { Money.compact($0) } ?? "\(count)")
                 .font(.display(16, .semibold))
                 .foregroundStyle(value == nil ? Theme.ink : tint)

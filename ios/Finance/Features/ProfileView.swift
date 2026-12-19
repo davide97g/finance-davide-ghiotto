@@ -2,6 +2,8 @@ import SwiftUI
 
 struct ProfileView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(Appearance.key) private var appearance: Appearance = .system
     @State private var confirmLogout = false
     @State private var biometricOn = Biometrics.isEnabled
     @State private var askPassword = false
@@ -10,8 +12,10 @@ struct ProfileView: View {
         ScrollView {
             VStack(spacing: 16) {
                 HStack {
-                    Text("Profile").font(.system(size: 30, weight: .semibold)).tracking(-0.6)
+                    Text("Profile").font(.app(30, .semibold)).tracking(-0.6)
                     Spacer()
+                    Button { dismiss() } label: { RoundIcon(symbol: "xmark", size: 40) }
+                        .accessibilityLabel("Close")
                 }
                 .padding(.top, 8)
 
@@ -29,6 +33,36 @@ struct ProfileView: View {
                 }
 
                 group {
+                    NavigationLink { BudgetsView() } label: {
+                        HStack(spacing: 14) {
+                            icon("target")
+                            Text("Budgets")
+                            Spacer()
+                            Text(store.budgets.limits.isEmpty ? "Not set" : "\(store.budgets.limits.count) set").foregroundStyle(Theme.ink3)
+                            Image(systemName: "chevron.right").font(.app(13, .semibold)).foregroundStyle(Theme.ink3)
+                        }
+                        .font(.app(16, .medium))
+                        .foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 56)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    divider
+                    HStack(spacing: 14) {
+                        icon("circle.lefthalf.filled")
+                        Text("Appearance")
+                        Spacer()
+                        Picker("Appearance", selection: $appearance) {
+                            ForEach(Appearance.allCases) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 190)
+                    }
+                    .font(.app(16, .medium))
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 56)
+                    divider
                     if Biometrics.isAvailable {
                         toggleRow(Biometrics.symbol, "Sign in with \(Biometrics.label)",
                                   caption: "Password stays the fallback", isOn: Binding(
@@ -43,8 +77,8 @@ struct ProfileView: View {
                         divider
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Label("Server", systemImage: "server.rack").font(.system(size: 15, weight: .semibold))
-                        Text(APIClient.shared.server).font(.system(size: 14, design: .monospaced)).foregroundStyle(Theme.ink2)
+                        Label("Server", systemImage: "server.rack").font(.app(15, .semibold))
+                        Text(APIClient.shared.server).font(.app(14, design: .monospaced)).foregroundStyle(Theme.ink2)
                             .textSelection(.enabled)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -57,7 +91,7 @@ struct ProfileView: View {
 
                 Button { confirmLogout = true } label: {
                     Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.app(16, .semibold))
                         .foregroundStyle(Theme.expense)
                         .frame(maxWidth: .infinity, minHeight: 54)
                         .background(Theme.surface, in: Capsule())
@@ -69,6 +103,7 @@ struct ProfileView: View {
             .padding(.bottom, 24)
         }
         .background(Theme.canvas)
+        .toolbar(.hidden, for: .navigationBar)
         .confirmationDialog("Sign out of Finance?", isPresented: $confirmLogout, titleVisibility: .visible) {
             Button(store.pendingCount > 0 ? "Sign out and discard" : "Sign out", role: .destructive) { store.logout() }
         } message: {
@@ -94,12 +129,12 @@ struct ProfileView: View {
             return ("checkmark.circle.fill", "All synced", "", Theme.income)
         }()
         return HStack(spacing: 14) {
-            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(tint).frame(width: 22)
+            Image(systemName: symbol).font(.app(15, .semibold)).foregroundStyle(tint).frame(width: 22)
             Text(title)
             Spacer()
             Text(detail).foregroundStyle(Theme.ink2)
         }
-        .font(.system(size: 16, weight: .medium))
+        .font(.app(16, .medium))
         .padding(.horizontal, 16)
         .frame(minHeight: 56)
         .contentShape(Rectangle())
@@ -112,15 +147,16 @@ struct ProfileView: View {
                 image.resizable().scaledToFill()
             } placeholder: {
                 Text(store.user?.initials ?? "·")
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.app(22, .bold))
+                    .foregroundStyle(Theme.onLime)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Theme.lime)
             }
             .frame(width: 68, height: 68)
             .clipShape(Circle())
             VStack(alignment: .leading, spacing: 4) {
-                Text(store.user?.displayName ?? store.user?.firstName ?? "—").font(.system(size: 20, weight: .semibold))
-                Text(store.user?.email ?? "").font(.system(size: 14)).foregroundStyle(Theme.ink2)
+                Text(store.user?.displayName ?? store.user?.firstName ?? "—").font(.app(20, .semibold))
+                Text(store.user?.email ?? "").font(.app(14)).foregroundStyle(Theme.ink2)
             }
             Spacer()
         }
@@ -135,7 +171,7 @@ struct ProfileView: View {
     }
 
     private func icon(_ symbol: String) -> some View {
-        Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink2).frame(width: 22)
+        Image(systemName: symbol).font(.app(15, .semibold)).foregroundStyle(Theme.ink2).frame(width: 22)
     }
 
     private func toggleRow(_ symbol: String, _ title: String, caption: String, isOn: Binding<Bool>) -> some View {
@@ -144,12 +180,12 @@ struct ProfileView: View {
             Toggle(isOn: isOn) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                    Text(caption).font(.system(size: 12)).foregroundStyle(Theme.ink2)
+                    Text(caption).font(.app(12)).foregroundStyle(Theme.ink2)
                 }
             }
             .tint(Theme.income)
         }
-        .font(.system(size: 16, weight: .medium))
+        .font(.app(16, .medium))
         .padding(.horizontal, 16)
         .frame(minHeight: 60)
     }
@@ -161,9 +197,9 @@ struct ProfileView: View {
                 Text(title)
                 Spacer()
                 if let detail { Text(detail).foregroundStyle(Theme.ink3) }
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink3)
+                Image(systemName: "chevron.right").font(.app(13, .semibold)).foregroundStyle(Theme.ink3)
             }
-            .font(.system(size: 16, weight: .medium))
+            .font(.app(16, .medium))
             .foregroundStyle(Theme.ink)
             .padding(.horizontal, 16)
             .frame(minHeight: 56)
@@ -179,7 +215,7 @@ struct ProfileView: View {
             Spacer()
             Text(value).foregroundStyle(Theme.ink2)
         }
-        .font(.system(size: 16, weight: .medium))
+        .font(.app(16, .medium))
         .padding(.horizontal, 16)
         .frame(minHeight: 52)
     }
@@ -205,28 +241,29 @@ private struct EnableBiometricsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Image(systemName: Biometrics.symbol)
-                .font(.system(size: 28))
+                .font(.app(28))
+                .foregroundStyle(Theme.onLime)
                 .frame(width: 56, height: 56)
                 .background(Theme.lime, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             VStack(alignment: .leading, spacing: 4) {
-                Text("Confirm your password").font(.system(size: 22, weight: .semibold))
+                Text("Confirm your password").font(.app(22, .semibold))
                 Text("\(Biometrics.label) will use it to sign you in as \(email).")
-                    .font(.system(size: 14)).foregroundStyle(Theme.ink2)
+                    .font(.app(14)).foregroundStyle(Theme.ink2)
             }
             SecureField("", text: $password, prompt: Text("Password").foregroundStyle(Theme.ink3))
                 .textContentType(.password)
                 .focused($focused)
                 .submitLabel(.done)
                 .onSubmit(confirm)
-                .font(.system(size: 17, weight: .medium))
+                .font(.app(17, .medium))
                 .padding(.horizontal, 18)
                 .frame(height: 56)
                 .background(Theme.well, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             if let error {
-                Text(error).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.expense)
+                Text(error).font(.app(13, .medium)).foregroundStyle(Theme.expense)
             }
             Button(action: confirm) {
-                if busy { ProgressView().tint(Theme.ink) } else { Text("Turn on \(Biometrics.label)") }
+                if busy { ProgressView().tint(Theme.onLime) } else { Text("Turn on \(Biometrics.label)") }
             }
             .buttonStyle(PrimaryButtonStyle())
             .disabled(password.isEmpty || busy)
