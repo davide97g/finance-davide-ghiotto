@@ -14,6 +14,7 @@ const Todo = React.lazy(() => import("./pages/Todo"));
 const MonthStats = React.lazy(() => import("./pages/MonthStats"));
 const YearStats = React.lazy(() => import("./pages/YearStats"));
 const Trends = React.lazy(() => import("./pages/Trends"));
+const Bank = React.lazy(() => import("./pages/Bank"));
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
 	const isLoggedIn = useUserStore((s) => s.isLoggedIn);
@@ -131,6 +132,18 @@ export default function App() {
 								</ProtectedRoute>
 							}
 						/>
+						{/* /bank/callback is where the bank sends the person back after consent. */}
+						{["/bank", "/bank/callback"].map((path) => (
+							<Route
+								key={path}
+								path={path}
+								element={
+									<ProtectedRoute>
+										<Bank />
+									</ProtectedRoute>
+								}
+							/>
+						))}
 						<Route
 							path="/todo"
 							element={

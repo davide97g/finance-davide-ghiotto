@@ -1,4 +1,14 @@
-import { ArrowLeft, LogOut, Mail, Moon, Rows3, Sun, User } from "lucide-react";
+import {
+	ArrowLeft,
+	ChevronRight,
+	Landmark,
+	LogOut,
+	Mail,
+	Moon,
+	Rows3,
+	Sun,
+	User,
+} from "lucide-react";
 import { Link } from "react-router-dom";
 import { Auth } from "../api/auth";
 import { useCompactMode } from "../hooks/useCompactMode";
@@ -154,6 +164,27 @@ export default function Profile() {
 							</button>
 						</div>
 					</div>
+				</div>
+
+				{/* Bank feeds */}
+				<div className="w-full max-w-sm mt-6 animate-[fadeSlideIn_0.5s_0.32s_ease_both]">
+					<Link
+						to="/bank"
+						className="flex items-center justify-between gap-4 rounded-2xl bg-card/70 backdrop-blur-sm border border-card/80 shadow-sm px-5 py-4 transition-colors hover:bg-card"
+					>
+						<div className="flex items-center gap-4">
+							<div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-secondary text-muted-foreground">
+								<Landmark className="h-4 w-4" strokeWidth={2} />
+							</div>
+							<div className="text-left">
+								<p className="text-sm font-medium text-foreground">Bank</p>
+								<p className="text-[11px] text-muted-foreground">
+									Linked accounts and movements to review
+								</p>
+							</div>
+						</div>
+						<ChevronRight className="h-4 w-4 text-muted-foreground" />
+					</Link>
 				</div>
 
 				{/* Logout button */}

@@ -9,6 +9,8 @@
 #
 # Required environment (set on the Dokploy application):
 #   APP_DOMAIN, POSTGRES_PASSWORD, SESSION_SECRET
+# Optional, for the bank feeds (Enable Banking):
+#   ENABLE_BANKING_APP_ID, ENABLE_BANKING_KEY (PEM, base64-encoded), BANK_SYNC_HOURS
 services:
   postgres:
     image: postgres:17-alpine
@@ -41,6 +43,11 @@ services:
       CORS_ORIGINS: https://${APP_DOMAIN:?set APP_DOMAIN}
       SECURE_COOKIES: ${SECURE_COOKIES:-true}
       PORT: 3000
+      # Bank feeds; the Bank page says so when these are missing.
+      ENABLE_BANKING_APP_ID: ${ENABLE_BANKING_APP_ID:-}
+      ENABLE_BANKING_KEY: ${ENABLE_BANKING_KEY:-}
+      BANK_REDIRECT_URL: https://${APP_DOMAIN}/bank/callback
+      BANK_SYNC_HOURS: ${BANK_SYNC_HOURS:-12}
     expose:
       - "3000"
     healthcheck:
