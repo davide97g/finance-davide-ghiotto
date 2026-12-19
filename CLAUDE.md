@@ -33,13 +33,18 @@ xcodebuild -project Finance.xcodeproj -scheme Finance -destination 'platform=iOS
 xcrun simctl launch booted it.davideghiotto.finance -demo -initialTab stats   # DEBUG sample data, no network
 xcodebuild ... -configuration Release -destination 'id=<udid>' -allowProvisioningUpdates build
 xcrun devicectl device install app --device <udid> build/Build/Products/Release-iphoneos/Finance.app
+# TestFlight (bump CURRENT_PROJECT_VERSION in project.yml first)
+xcodebuild archive -project Finance.xcodeproj -scheme Finance -configuration Release -destination 'generic/platform=iOS' -archivePath build/Finance.xcarchive -allowProvisioningUpdates
+xcodebuild -exportArchive -archivePath build/Finance.xcarchive -exportOptionsPlist Support/ExportOptions.plist -exportPath build/export -allowProvisioningUpdates
 ```
 
 `xcodebuild test ...` runs `FinanceTests` (offline outbox / sync, against a stubbed URLProtocol).
 
 - Auth: reads the `fin_session` JWT from the login response, keeps it in the Keychain, sends it as `Authorization: Bearer`. Optional Face ID sign-in (`Core/Biometrics.swift`) stores email + password behind `.biometryCurrentSet` and renews the session with them when it lapses; password stays the default.
 - Offline first (`Core/AppStore.swift`, `Core/Persistence.swift`): last server state + outbox in `ledger.json` (Application Support). Writes apply locally at once (`local-` ids) and replay in order when the server is reachable; server reads are overlaid with queued writes. SSE `/api/events` triggers re-reads.
-- Runs the recurring catch-up (port of `src/services/recurring.ts`) when online, like the web Family page.
+- Recurring: calls `POST /api/recurring/sync`; falls back to the local port of `src/services/recurring.ts` on a server without that route.
+- Targets: `Finance` (app + App Intents for Siri/Shortcuts), `FinanceWidgets` (WidgetKit; compiles `Core/Models.swift`, `Core/Persistence.swift`, `Design/Theme.swift`), `FinanceTests`. App and widget share `group.it.davideghiotto.finance`, where the snapshot lives. Deep links: `finance://add[?type=income]`.
+- Budgets live in `settings/budgets` (`{ limits: { <categoryId>|total: number } }`); groceries/todo use the checklist routes; both go through the outbox.
 - Category names carry emoji (`travel ✈️`): `Category.emoji` is the avatar, `Category.title` the label.
 
 ## Tech Stack
@@ -65,7 +70,9 @@ REST + SSE → Zustand stores → React components. The `DataBaseClient` in `src
 - **Protected routes** redirect to `/login`; the session is checked once at boot by `checkUserIsLoggedIn` in `src/api/auth.ts`
 - **Auth**: email + password, Argon2id, httpOnly session cookie. No signup route — accounts come from `bun run user:create`
 - **API tokens** (`api_tokens`, `src/lib/tokens.ts`): `Authorization: Bearer fin_…` for other services (autocratico). Only the SHA-256 is stored. `read` = GET only; `write` = GET + changes to `/api/transactions*`; anything else is 403. They also open `/api/events`. autocratico reaches the API on `dokploy-network` as `http://finance-api:3000`
+- **Bank feeds** (`backend/src/lib/enablebanking.ts`, `bank-sync.ts`, `routes/bank.ts`, page `/bank`): read-only PSD2 via Enable Banking in free "restricted" mode (only accounts linked to the app in its Control Panel). Consent per bank lasts ≤180 days, renewed from the Bank page. Booked movements land in `bank_transactions` and never become transactions on their own: the inbox imports, links (to a hand-typed match) or dismisses them. Sync every `BANK_SYNC_HOURS` (default 12; banks cap unattended reads at ~4/day), "Sync now" passes the PSU IP so it is not capped. Env: `ENABLE_BANKING_APP_ID`, `ENABLE_BANKING_KEY`
 - **Admin system**: `is_admin` column on the user row, surfaced as `AppUser.isAdmin`
+- **Recurring transactions** are generated server-side (`backend/src/lib/recurring.ts`): hourly scheduler plus `POST /api/recurring/sync`, each template row locked so a month is created once. "Today" uses `RECURRING_TZ` (default Europe/Rome); `RECURRING_SCHEDULER=off` disables the timer
 - **Online-only for now**: writes go straight to the API and `trackWrite` (`src/stores/sync.ts`) counts them while in flight. The Firestore offline cache has no replacement yet — see MIGRATION.md, phase 2. The service worker still serves the SPA shell for any navigation
 
 ### Styling
