@@ -13,6 +13,7 @@ import {
 	desc,
 	eq,
 	gte,
+	ilike,
 	inArray,
 	isNotNull,
 	isNull,
@@ -369,6 +370,81 @@ bankRoutes.get("/transactions", async (c) => {
 			match: matches.get(tx.id) ?? null,
 		})),
 	);
+});
+
+/**
+ * Every booked movement of one month, whatever its inbox status, with the
+ * category of the transaction it became. Backs the "Movements" view, the
+ * read-only picture of what really went through the accounts.
+ */
+bankRoutes.get("/movements", async (c) => {
+	const { month, account, q } = c.req.query();
+	const period = month ?? new Date().toISOString().slice(0, 7);
+	if (!/^\d{4}-\d{2}$/.test(period))
+		return c.json({ error: "month must be YYYY-MM" }, 400);
+	const [year, monthNumber] = period.split("-").map(Number);
+	const from = `${period}-01`;
+	const to = new Date(Date.UTC(year, monthNumber, 0))
+		.toISOString()
+		.slice(0, 10);
+
+	const rows = await db
+		.select({
+			tx: bankTransactions,
+			aspspName: bankAccounts.aspspName,
+			accountName: bankAccounts.name,
+			iban: bankAccounts.iban,
+			categoryId: transactions.categoryId,
+		})
+		.from(bankTransactions)
+		.innerJoin(bankAccounts, eq(bankAccounts.id, bankTransactions.accountId))
+		.leftJoin(transactions, eq(transactions.id, bankTransactions.transactionId))
+		.where(
+			and(
+				gte(bankTransactions.date, from),
+				lte(bankTransactions.date, to),
+				account ? eq(bankTransactions.accountId, account) : undefined,
+				q
+					? or(
+							ilike(bankTransactions.description, `%${q}%`),
+							ilike(bankTransactions.counterparty, `%${q}%`),
+						)
+					: undefined,
+			),
+		)
+		.orderBy(desc(bankTransactions.date), desc(bankTransactions.createdAt));
+
+	const movements = rows.map(
+		({ tx, aspspName, accountName, iban, categoryId }) => ({
+			id: tx.id,
+			accountId: tx.accountId,
+			aspspName,
+			accountName,
+			iban,
+			date: tx.date,
+			amount: Number(tx.amount),
+			currency: tx.currency,
+			type: tx.type,
+			counterparty: tx.counterparty,
+			description: tx.description,
+			status: tx.status,
+			transactionId: tx.transactionId,
+			category: categoryId ?? null,
+		}),
+	);
+	// Totals in EUR only: other currencies are listed but not summed.
+	const sum = (type: "expense" | "earning") =>
+		Number(
+			movements
+				.filter((m) => m.type === type && m.currency === "EUR")
+				.reduce((total, m) => total + m.amount, 0)
+				.toFixed(2),
+		);
+	return c.json({
+		month: period,
+		totals: { in: sum("earning"), out: sum("expense") },
+		movements,
+	});
 });
 
 /** Locks a `new` movement for one import, so two taps cannot import it twice. */

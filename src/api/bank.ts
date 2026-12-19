@@ -55,6 +55,16 @@ export interface BankMovement {
 	match: Transaction | null;
 }
 
+export interface MovementsPage {
+	month: string;
+	totals: { in: number; out: number };
+	movements: (Omit<BankMovement, "suggestedCategory" | "match"> & {
+		iban: string | null;
+		/** Category of the transaction it became, when imported. */
+		category: string | null;
+	})[];
+}
+
 /** Read-only bank feeds (Enable Banking), see `backend/src/routes/bank.ts`. */
 export const Bank = {
 	status: () => api.get<BankStatus>("/bank/status"),
@@ -74,6 +84,9 @@ export const Bank = {
 			enabled,
 		}),
 	sync: () => api.post<{ accounts: number; added: number }>("/bank/sync"),
+	/** Every movement of a month (`YYYY-MM`), whatever its inbox status. */
+	monthMovements: (filters: { month: string; account?: string; q?: string }) =>
+		api.get<MovementsPage>(`/bank/movements${toQuery(filters)}`),
 	movements: (status: BankMovement["status"] = "new") =>
 		api.get<BankMovement[]>(`/bank/transactions${toQuery({ status })}`),
 	importMovement: (

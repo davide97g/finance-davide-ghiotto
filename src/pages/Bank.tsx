@@ -4,6 +4,7 @@ import {
 	Inbox,
 	Landmark,
 	Link2,
+	List as ListIcon,
 	RefreshCw,
 	RotateCcw,
 	Unplug,
@@ -21,6 +22,15 @@ import {
 import { DataBaseClient } from "../api/db";
 import { ApiError } from "../api/http";
 import { onCollectionChange } from "../api/realtime";
+import {
+	ago,
+	card,
+	errorText,
+	label,
+	money,
+	shortDate,
+} from "../components/Bank/format";
+import Movements from "../components/Bank/Movements";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import {
@@ -35,36 +45,6 @@ import type { Category } from "../models/category";
 const COUNTRIES = ["IT", "DE", "LT", "FR", "ES", "NL", "IE", "AT", "BE"];
 /** Warn this many days before a consent lapses. */
 const RENEW_WARNING_DAYS = 14;
-
-const card =
-	"rounded-2xl bg-card/70 backdrop-blur-sm border border-card/80 shadow-sm overflow-hidden";
-const label =
-	"text-[11px] font-medium text-muted-foreground uppercase tracking-wide";
-
-const money = (amount: number, currency = "EUR") =>
-	new Intl.NumberFormat("it-IT", { style: "currency", currency }).format(
-		amount,
-	);
-
-const shortDate = (iso: string) =>
-	new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-
-const ago = (iso: string | null) => {
-	if (!iso) return "never";
-	const minutes = Math.round((Date.now() - Date.parse(iso)) / 60_000);
-	if (minutes < 60) return `${minutes} min ago`;
-	const hours = Math.round(minutes / 60);
-	if (hours < 48) return `${hours} h ago`;
-	return `${Math.round(hours / 24)} days ago`;
-};
-
-const errorText = (error: unknown) => {
-	if (error instanceof ApiError) {
-		const detail = error.body?.detail ?? error.body?.error;
-		return typeof detail === "string" ? detail : error.message;
-	}
-	return error instanceof Error ? error.message : String(error);
-};
 
 const startAuth = async (aspsp: string, country: string) => {
 	try {
@@ -86,6 +66,12 @@ export default function Bank() {
 	const [view, setView] = useState<"new" | "dismissed">("new");
 	const [categories, setCategories] = useState<Category[]>([]);
 	const [syncing, setSyncing] = useState(false);
+	const [tab, setTab] = useState<"movements" | "inbox" | "accounts" | null>(
+		null,
+	);
+	// Until a bank is connected there is nothing to list: open on Accounts.
+	const currentTab =
+		tab ?? (status?.accounts.length ? "movements" : "accounts");
 
 	const load = useCallback(async () => {
 		try {
@@ -169,7 +155,7 @@ export default function Bank() {
 	return (
 		<div className="relative min-h-screen flex flex-col">
 			<div className="relative z-10 flex flex-1 flex-col items-center px-4 pt-8 pb-16">
-				<div className="w-full max-w-2xl">
+				<div className="w-full max-w-2xl text-left">
 					<Link
 						to="/profile"
 						className="flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
@@ -178,18 +164,33 @@ export default function Bank() {
 						Profile
 					</Link>
 
-					<div className="mt-6 mb-6 flex items-center gap-3">
-						<div className="flex h-10 w-10 items-center justify-center rounded-xl bg-secondary text-muted-foreground">
-							<Landmark className="h-5 w-5" />
+					<div className="mt-6 mb-5 flex items-center justify-between gap-3">
+						<div className="flex items-center gap-3">
+							<div className="flex h-10 w-10 items-center justify-center rounded-xl bg-secondary text-muted-foreground">
+								<Landmark className="h-5 w-5" />
+							</div>
+							<div>
+								<h1 className="text-[1.5rem] font-bold tracking-tight text-foreground">
+									Bank
+								</h1>
+								<p className="text-xs text-muted-foreground">
+									Read-only feeds via Enable Banking
+								</p>
+							</div>
 						</div>
-						<div>
-							<h1 className="text-[1.5rem] font-bold tracking-tight text-foreground">
-								Bank
-							</h1>
-							<p className="text-xs text-muted-foreground">
-								Read-only feeds via Enable Banking
-							</p>
-						</div>
+						{status && status.accounts.length > 0 && (
+							<Button
+								size="sm"
+								variant="secondary"
+								onClick={sync}
+								disabled={syncing}
+							>
+								<RefreshCw
+									className={`mr-1.5 h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
+								/>
+								Sync now
+							</Button>
+						)}
 					</div>
 
 					{unavailable ? (
@@ -201,19 +202,55 @@ export default function Bank() {
 							Loading…
 						</div>
 					) : (
-						<div className="flex flex-col gap-6">
-							<Accounts status={status} />
-							<ConnectBank />
-							<div className={card}>
-								<div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-border/50">
-									<div className="flex items-center gap-2">
-										<Inbox className="h-4 w-4 text-muted-foreground" />
+						<div className="flex flex-col gap-5">
+							<div className="flex gap-1 rounded-xl bg-secondary/70 p-1">
+								{(
+									[
+										["movements", "Movements", ListIcon],
+										[
+											"inbox",
+											`Inbox${status.inbox ? ` (${status.inbox})` : ""}`,
+											Inbox,
+										],
+										["accounts", "Accounts", Landmark],
+									] as const
+								).map(([value, text, Icon]) => (
+									<button
+										type="button"
+										key={value}
+										onClick={() => setTab(value)}
+										className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-all ${
+											currentTab === value
+												? "bg-card text-foreground shadow-sm"
+												: "text-muted-foreground hover:text-foreground"
+										}`}
+									>
+										<Icon className="h-3.5 w-3.5" />
+										{text}
+									</button>
+								))}
+							</div>
+
+							{currentTab === "movements" && (
+								<Movements status={status} categories={categories} />
+							)}
+
+							{currentTab === "accounts" && (
+								<>
+									<Accounts status={status} />
+									<ConnectBank />
+								</>
+							)}
+
+							{currentTab === "inbox" && (
+								<div className={card}>
+									<div className="flex items-center gap-2 px-5 py-4 border-b border-border/50">
 										<button
 											type="button"
 											onClick={() => setView("new")}
 											className={`text-sm font-semibold ${view === "new" ? "text-foreground" : "text-muted-foreground"}`}
 										>
-											Inbox ({status.inbox})
+											To review
 										</button>
 										<span className="text-muted-foreground/50">·</span>
 										<button
@@ -224,40 +261,29 @@ export default function Bank() {
 											Dismissed
 										</button>
 									</div>
-									<Button
-										size="sm"
-										variant="secondary"
-										onClick={sync}
-										disabled={syncing || !status.accounts.length}
-									>
-										<RefreshCw
-											className={`mr-1.5 h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`}
-										/>
-										Sync now
-									</Button>
+									{movements.length === 0 ? (
+										<p className="px-5 py-6 text-sm text-muted-foreground">
+											{view === "new"
+												? "Nothing to review."
+												: "No dismissed movements."}
+										</p>
+									) : (
+										<ul className="divide-y divide-border/50">
+											{movements.map((movement) => (
+												<MovementRow
+													key={movement.id}
+													movement={movement}
+													categories={categories}
+													onDone={() => {
+														remove(movement.id);
+														void load();
+													}}
+												/>
+											))}
+										</ul>
+									)}
 								</div>
-								{movements.length === 0 ? (
-									<p className="px-5 py-6 text-sm text-muted-foreground">
-										{view === "new"
-											? "Nothing to review."
-											: "No dismissed movements."}
-									</p>
-								) : (
-									<ul className="divide-y divide-border/50">
-										{movements.map((movement) => (
-											<MovementRow
-												key={movement.id}
-												movement={movement}
-												categories={categories}
-												onDone={() => {
-													remove(movement.id);
-													void load();
-												}}
-											/>
-										))}
-									</ul>
-								)}
-							</div>
+							)}
 						</div>
 					)}
 				</div>
