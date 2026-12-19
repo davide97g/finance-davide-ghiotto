@@ -32,7 +32,9 @@ const toRow = (body: TransactionBody, id: string) => ({
 	type: body.type,
 	tagId: body.tag || null,
 	recurringId: body.recurringId || null,
-	createdAt: body.createdAt ?? Date.now(),
+	// The column is bigint: a fractional ms value (e.g. from a native client)
+	// would make Postgres reject the row with a 500.
+	createdAt: Math.round(body.createdAt ?? Date.now()),
 });
 
 transactionRoutes.get("/", async (c) => {
