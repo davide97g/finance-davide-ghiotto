@@ -1,4 +1,5 @@
 import { DataBaseClient } from "../api/db";
+import { ApiError, api } from "../api/http";
 import type { Recurring } from "../models/recurring";
 import type { ITransaction } from "../models/transaction";
 import { MONTHS } from "./utils";
@@ -46,6 +47,20 @@ const occurrence = (
  * generates nothing the second time.
  */
 export async function syncRecurring(): Promise<number> {
+	try {
+		// The server generates under a row lock, so concurrent clients can't
+		// double a month. Older servers lack the route: fall back to the client.
+		const { created } = await api.post<{ created: number }>("/recurring/sync");
+		return created;
+	} catch (error) {
+		if (error instanceof ApiError && error.status === 404)
+			return syncRecurringLocally();
+		throw error;
+	}
+}
+
+/** Client-side catch-up, kept for servers without `POST /recurring/sync`. */
+async function syncRecurringLocally(): Promise<number> {
 	const recurrings = await DataBaseClient.Recurring.get();
 	const now = new Date();
 	const currentPeriod = toPeriod(now);

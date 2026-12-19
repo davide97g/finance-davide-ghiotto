@@ -4,6 +4,7 @@ import { db } from "../db/client";
 import { recurring } from "../db/schema";
 import { newId } from "../lib/id";
 import { publish } from "../lib/realtime";
+import { runRecurring } from "../lib/recurring";
 import { toRecurring } from "../lib/serialize";
 
 export const recurringRoutes = new Hono();
@@ -34,6 +35,11 @@ const toRow = (body: RecurringBody, id: string) => ({
 	// would make Postgres reject the row with a 500.
 	createdAt: Math.round(body.createdAt ?? Date.now()),
 });
+
+/** Runs the catch-up now; clients call it on open instead of generating rows themselves. */
+recurringRoutes.post("/sync", async (c) =>
+	c.json({ created: await runRecurring() }),
+);
 
 recurringRoutes.get("/", async (c) => {
 	const rows = await db.select().from(recurring);

@@ -11,7 +11,10 @@ import { logger } from "hono/logger";
 import { streamSSE } from "hono/streaming";
 import { currentUser, requireAuth } from "./lib/auth";
 import { subscribe } from "./lib/realtime";
+import { startRecurringScheduler } from "./lib/recurring";
+import { startBankScheduler } from "./lib/bank-sync";
 import { authRoutes } from "./routes/auth";
+import { bankRoutes } from "./routes/bank";
 import { categoryRoutes } from "./routes/categories";
 import { groceryRoutes, todoRoutes } from "./routes/checklists";
 import { recurringRoutes } from "./routes/recurring";
@@ -87,6 +90,11 @@ app.route("/api/stats", statsRoutes);
 app.route("/api/groceries", groceryRoutes);
 app.route("/api/todo", todoRoutes);
 app.route("/api/settings", settingsRoutes);
+app.route("/api/bank", bankRoutes);
+
+if (process.env.RECURRING_SCHEDULER !== "off") startRecurringScheduler();
+
+if (process.env.BANK_SYNC !== "off") startBankScheduler();
 
 const port = Number(process.env.PORT ?? 3000);
 console.log(`finance api listening on :${port}`);

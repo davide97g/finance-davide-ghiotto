@@ -161,6 +161,98 @@ export const apiTokens = pgTable("api_tokens", {
 	revokedAt: timestamp("revoked_at", { withTimezone: true }),
 });
 
+/**
+ * Read-only bank feeds through Enable Banking (PSD2 account information).
+ *
+ * A session is one consent given in the bank's own app; it lapses after at
+ * most 180 days and is then renewed with a new session. Accounts outlive
+ * sessions: they are keyed by Enable Banking's `identification_hash`, which
+ * stays the same across consents, while `uid` is the per-session handle.
+ */
+export const bankSessions = pgTable("bank_sessions", {
+	/** Enable Banking `session_id`. */
+	id: text("id").primaryKey(),
+	aspspName: text("aspsp_name").notNull(),
+	aspspCountry: text("aspsp_country").notNull(),
+	/** Enable Banking session status: AUTHORIZED, EXPIRED, REVOKED, ... */
+	status: text("status").notNull(),
+	validUntil: timestamp("valid_until", { withTimezone: true }).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true })
+		.notNull()
+		.defaultNow(),
+});
+
+export const bankAccounts = pgTable("bank_accounts", {
+	id: text("id").primaryKey(),
+	identificationHash: text("identification_hash").notNull().unique(),
+	/** Account handle inside the current session. */
+	uid: text("uid").notNull(),
+	sessionId: text("session_id").references(() => bankSessions.id, {
+		onDelete: "set null",
+	}),
+	aspspName: text("aspsp_name").notNull(),
+	name: text("name"),
+	iban: text("iban"),
+	currency: text("currency"),
+	/** Disabled accounts are kept but no longer synced. */
+	enabled: boolean("enabled").notNull().default(true),
+	balance: numeric("balance", { precision: 14, scale: 2 }),
+	balanceAt: timestamp("balance_at", { withTimezone: true }),
+	lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
+	lastSyncError: text("last_sync_error"),
+	createdAt: timestamp("created_at", { withTimezone: true })
+		.notNull()
+		.defaultNow(),
+});
+
+/** `new` waits in the inbox; `imported` became (or matched) a transaction. */
+export const bankTransactionStatus = pgEnum("bank_transaction_status", [
+	"new",
+	"imported",
+	"dismissed",
+]);
+
+/**
+ * Booked movements as the bank reports them. They never become transactions
+ * on their own: transfers between own accounts and entries already typed in
+ * by hand would count twice, so each one is imported, matched or dismissed
+ * from the inbox.
+ */
+export const bankTransactions = pgTable(
+	"bank_transactions",
+	{
+		id: text("id").primaryKey(),
+		accountId: text("account_id")
+			.notNull()
+			.references(() => bankAccounts.id, { onDelete: "cascade" }),
+		/** `entry_reference` when the bank sends one, else a content hash. */
+		externalId: text("external_id").notNull(),
+		date: date("date").notNull(),
+		/** Always positive; the sign lives in `type`. */
+		amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+		currency: text("currency").notNull(),
+		type: entryType("type").notNull(),
+		counterparty: text("counterparty"),
+		description: text("description").notNull().default(""),
+		status: bankTransactionStatus("status").notNull().default("new"),
+		transactionId: text("transaction_id").references(() => transactions.id, {
+			onDelete: "set null",
+		}),
+		raw: jsonb("raw").notNull(),
+		createdAt: timestamp("created_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+	},
+	(table) => [
+		unique("bank_transactions_account_external_key").on(
+			table.accountId,
+			table.externalId,
+		),
+		index("bank_transactions_status_idx").on(table.status),
+		index("bank_transactions_date_idx").on(table.date),
+	],
+);
+
 /** Singleton documents the app kept under Firestore's `settings` collection. */
 export const settings = pgTable("settings", {
 	key: text("key").primaryKey(),
