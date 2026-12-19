@@ -1,0 +1,232 @@
+import XCTest
+@testable import Finance
+
+/// Stub server: each test sets `handler`; every request is recorded with its body.
+final class StubProtocol: URLProtocol {
+    struct Recorded { let method: String; let path: String; let body: Data? }
+    nonisolated(unsafe) static var handler: ((URLRequest, Data?) throws -> (Int, Data))?
+    nonisolated(unsafe) static var recorded: [Recorded] = []
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        var body = request.httpBody
+        if body == nil, let stream = request.httpBodyStream {
+            stream.open()
+            var data = Data()
+            let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 4096)
+            while stream.hasBytesAvailable {
+                let read = stream.read(buffer, maxLength: 4096)
+                if read <= 0 { break }
+                data.append(buffer, count: read)
+            }
+            buffer.deallocate()
+            stream.close()
+            body = data
+        }
+        Self.recorded.append(.init(method: request.httpMethod ?? "GET", path: request.url?.path ?? "", body: body))
+        do {
+            guard let handler = Self.handler else { throw URLError(.notConnectedToInternet) }
+            let (status, data) = try handler(request, body)
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
+@MainActor
+final class SyncTests: XCTestCase {
+    private var store: AppStore!
+    private var serverId = 0
+
+    override func setUp() async throws {
+        APIClient.shared.installTestProtocol(StubProtocol.self)
+        StubProtocol.recorded = []
+        StubProtocol.handler = nil
+        store = AppStore()
+        store.phase = .signedIn
+        store.user = AppUser(uid: "u1", email: "test@example.test", displayName: "Test", photoURL: nil, isAdmin: false)
+    }
+
+    override func tearDown() async throws {
+        SnapshotStore.wipe()
+    }
+
+    // MARK: Helpers
+
+    private var offline: (URLRequest, Data?) throws -> (Int, Data) {
+        { _, _ in throw URLError(.notConnectedToInternet) }
+    }
+
+    /// Echoes creates/updates back as stored rows, like the real API.
+    private var online: (URLRequest, Data?) throws -> (Int, Data) {
+        { [unowned self] request, body in
+            let method = request.httpMethod ?? "GET"
+            let path = request.url?.path ?? ""
+            if method == "POST", path.hasSuffix("/transactions"), let body {
+                let payload = try JSONDecoder().decode(TransactionPayload.self, from: body)
+                serverId += 1
+                return (201, try JSONEncoder().encode(Transaction(id: "srv\(serverId)", payload: payload)))
+            }
+            if method == "PUT", let body {
+                let payload = try JSONDecoder().decode(TransactionPayload.self, from: body)
+                return (200, try JSONEncoder().encode(Transaction(id: String(path.split(separator: "/").last!), payload: payload)))
+            }
+            if method == "DELETE" { return (200, Data(#"{"ok":true}"#.utf8)) }
+            return (200, Data("[]".utf8))
+        }
+    }
+
+    private func payload(_ amount: Double, _ text: String = "Coffee") -> TransactionPayload {
+        TransactionPayload(date: .now, amount: amount, description: text, category: "c1", type: .expense, tag: nil,
+                           createdAt: Date.now.timeIntervalSince1970 * 1000 + 0.789)
+    }
+
+    private func settle() async {
+        for _ in 0..<100 where store.isSyncing { try? await Task.sleep(for: .milliseconds(20)) }
+        try? await Task.sleep(for: .milliseconds(50))
+        for _ in 0..<100 where store.isSyncing { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    private var year: Int { Calendar.current.component(.year, from: .now) }
+    private var rows: [Transaction] { store.transactions(year: year) }
+
+    // MARK: Tests
+
+    func testOfflineCreateShowsAtOnceAndSyncsLater() async throws {
+        StubProtocol.handler = offline
+        store.save(payload(4.5), editing: nil, repeatMonthly: false)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertTrue(rows[0].isLocal)
+        await settle()
+        XCTAssertFalse(store.isOnline)
+        XCTAssertEqual(store.outbox.count, 1)
+
+        StubProtocol.handler = online
+        await store.flush()
+        XCTAssertTrue(store.outbox.isEmpty)
+        XCTAssertEqual(rows.map(\.id), ["srv1"])
+        XCTAssertTrue(store.isOnline)
+
+        // createdAt goes out as a whole number (bigint column).
+        let post = try XCTUnwrap(StubProtocol.recorded.last { $0.method == "POST" })
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: post.body!) as? [String: Any])
+        let createdAt = try XCTUnwrap(json["createdAt"] as? NSNumber)
+        XCTAssertEqual(createdAt.doubleValue, createdAt.doubleValue.rounded())
+    }
+
+    func testEditBeforeSyncFoldsIntoTheCreate() async throws {
+        StubProtocol.handler = offline
+        store.save(payload(4.5), editing: nil, repeatMonthly: false)
+        await settle()
+        store.save(payload(6, "Cappuccino"), editing: rows[0], repeatMonthly: false)
+        await settle()
+        XCTAssertEqual(store.outbox.count, 1)
+        XCTAssertEqual(store.outbox[0].kind, .create)
+        XCTAssertEqual(store.outbox[0].payload?.amount, 6)
+
+        StubProtocol.recorded = []
+        StubProtocol.handler = online
+        await store.flush()
+        XCTAssertEqual(StubProtocol.recorded.map(\.method), ["POST"])
+        XCTAssertEqual(rows.first?.description, "Cappuccino")
+        XCTAssertEqual(rows.count, 1)
+    }
+
+    func testDeletingAnUnsyncedRowSendsNothing() async throws {
+        StubProtocol.handler = offline
+        store.save(payload(4.5), editing: nil, repeatMonthly: false)
+        await settle()
+        store.delete(rows[0])
+        XCTAssertTrue(store.outbox.isEmpty)
+        XCTAssertTrue(rows.isEmpty)
+
+        StubProtocol.recorded = []
+        StubProtocol.handler = online
+        await store.flush()
+        XCTAssertTrue(StubProtocol.recorded.isEmpty)
+    }
+
+    func testOfflineEditAndDeleteOfSyncedRows() async throws {
+        StubProtocol.handler = online
+        store.save(payload(10, "Lunch"), editing: nil, repeatMonthly: false)
+        store.save(payload(20, "Dinner"), editing: nil, repeatMonthly: false)
+        await settle()
+        await store.flush()
+        XCTAssertTrue(store.outbox.isEmpty)
+        let lunch = try XCTUnwrap(rows.first { $0.description == "Lunch" })
+        let dinner = try XCTUnwrap(rows.first { $0.description == "Dinner" })
+
+        StubProtocol.handler = offline
+        store.save(payload(12, "Lunch"), editing: lunch, repeatMonthly: false)
+        store.delete(dinner)
+        await settle()
+        XCTAssertEqual(store.outbox.map(\.kind), [.update, .delete])
+
+        StubProtocol.recorded = []
+        StubProtocol.handler = online
+        await store.flush()
+        XCTAssertEqual(StubProtocol.recorded.map(\.method), ["PUT", "DELETE"])
+        XCTAssertEqual(StubProtocol.recorded.map(\.path), ["/api/transactions/\(lunch.id)", "/api/transactions/\(dinner.id)"])
+        XCTAssertEqual(rows.map(\.amount), [12])
+    }
+
+    func testRefreshKeepsWritesTheServerHasNotSeen() async throws {
+        // The create keeps failing server-side; a refresh must not drop it.
+        StubProtocol.handler = { request, _ in
+            if request.httpMethod == "POST" { return (500, Data(#"{"error":"boom"}"#.utf8)) }
+            let other = Transaction(id: "srv9", payload: TransactionPayload(
+                date: .now, amount: 99, description: "From the web", category: "c1", type: .expense, tag: nil))
+            return (200, try JSONEncoder().encode([other]))
+        }
+        store.save(payload(4.5), editing: nil, repeatMonthly: false)
+        await settle()
+        await store.loadYear(year, force: true)
+        XCTAssertEqual(Set(rows.map(\.description)), ["Coffee", "From the web"])
+        XCTAssertEqual(store.outbox.count, 1)
+    }
+
+    func testServerRejectionGivesUpAfterThreeTries() async throws {
+        StubProtocol.handler = { _, _ in (400, Data(#"{"error":"bad"}"#.utf8)) }
+        store.save(payload(4.5), editing: nil, repeatMonthly: false)
+        await settle()
+        await store.flush()
+        await store.flush()
+        XCTAssertTrue(store.outbox.isEmpty, "a permanently refused write must not block the queue")
+    }
+
+    func testSessionExpiryKeepsTheOutbox() async throws {
+        StubProtocol.handler = { _, _ in (401, Data(#"{"error":"unauthorized"}"#.utf8)) }
+        store.save(payload(4.5), editing: nil, repeatMonthly: false)
+        await settle()
+        XCTAssertTrue(store.sessionExpired)
+        XCTAssertEqual(store.outbox.count, 1)
+        XCTAssertEqual(store.phase, .signedIn)
+    }
+
+    func testSnapshotRoundTrip() async throws {
+        StubProtocol.handler = offline
+        store.save(payload(4.5), editing: nil, repeatMonthly: true)
+        await settle()
+        await store.persistNow()
+        let snapshot = try XCTUnwrap(SnapshotStore.load())
+        XCTAssertEqual(snapshot.userId, "u1")
+        XCTAssertEqual(snapshot.outbox.map(\.kind), [.create, .recurring])
+        XCTAssertEqual(snapshot.byYear[year]?.count, 1)
+    }
+
+    func testCategoryNameParsing() {
+        XCTAssertEqual(CategoryName.parse("travel ✈️").emoji, "✈️")
+        XCTAssertEqual(CategoryName.parse("travel ✈️").title, "Travel")
+        XCTAssertEqual(CategoryName.parse("house 🏠").title, "House")
+        XCTAssertNil(CategoryName.parse("Spesa").emoji)
+        XCTAssertEqual(CategoryName.parse("Spesa").title, "Spesa")
+    }
+}

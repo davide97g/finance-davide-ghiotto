@@ -1,0 +1,258 @@
+import SwiftUI
+
+struct ProfileView: View {
+    @Environment(AppStore.self) private var store
+    @State private var confirmLogout = false
+    @State private var biometricOn = Biometrics.isEnabled
+    @State private var askPassword = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                HStack {
+                    Text("Profile").font(.system(size: 30, weight: .semibold)).tracking(-0.6)
+                    Spacer()
+                }
+                .padding(.top, 8)
+
+                identity
+
+                group {
+                    syncRow
+                    divider
+                    navRow("arrow.triangle.2.circlepath", "Sync now", detail: nil) {
+                        Task {
+                            await store.refresh()
+                            if store.isOnline { store.show(.success("Up to date")) } else { store.show(.info("Offline. Changes stay on this iPhone.")) }
+                        }
+                    }
+                }
+
+                group {
+                    if Biometrics.isAvailable {
+                        toggleRow(Biometrics.symbol, "Sign in with \(Biometrics.label)",
+                                  caption: "Password stays the fallback", isOn: Binding(
+                                    get: { biometricOn },
+                                    set: { on in
+                                        if on { askPassword = true } else {
+                                            Biometrics.clear()
+                                            biometricOn = false
+                                            store.show(.info("\(Biometrics.label) sign-in is off"))
+                                        }
+                                    }))
+                        divider
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("Server", systemImage: "server.rack").font(.system(size: 15, weight: .semibold))
+                        Text(APIClient.shared.server).font(.system(size: 14, design: .monospaced)).foregroundStyle(Theme.ink2)
+                            .textSelection(.enabled)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    divider
+                    infoRow("tag", "Categories", "\(store.categories.count)")
+                    divider
+                    infoRow("info.circle", "Version", appVersion)
+                }
+
+                Button { confirmLogout = true } label: {
+                    Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.expense)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .background(Theme.surface, in: Capsule())
+                }
+                .buttonStyle(.pressable)
+                .padding(.top, 6)
+            }
+            .padding(.horizontal, Theme.pad)
+            .padding(.bottom, 24)
+        }
+        .background(Theme.canvas)
+        .confirmationDialog("Sign out of Finance?", isPresented: $confirmLogout, titleVisibility: .visible) {
+            Button(store.pendingCount > 0 ? "Sign out and discard" : "Sign out", role: .destructive) { store.logout() }
+        } message: {
+            if store.pendingCount > 0 {
+                Text("\(store.pendingCount) change\(store.pendingCount == 1 ? " hasn't" : "s haven't") reached the server yet and will be lost.")
+            } else {
+                Text("Cached data is removed from this iPhone.")
+            }
+        }
+        .sheet(isPresented: $askPassword, onDismiss: { biometricOn = Biometrics.isEnabled }) {
+            EnableBiometricsSheet(email: store.user?.email ?? Biometrics.savedEmail ?? "")
+                .presentationDetents([.height(360)])
+                .presentationCornerRadius(30)
+        }
+    }
+
+    private var syncRow: some View {
+        let (symbol, title, detail, tint): (String, String, String, Color) = {
+            if store.sessionExpired { return ("exclamationmark.triangle.fill", "Session expired", "Sign in to sync", Theme.expense) }
+            if !store.isOnline { return ("wifi.slash", "Offline", store.pendingCount > 0 ? "\(store.pendingCount) waiting" : "Using saved data", Theme.ink2) }
+            if store.isSyncing || store.isRefreshing { return ("arrow.triangle.2.circlepath", "Syncing", "…", Theme.ink2) }
+            if store.pendingCount > 0 { return ("clock", "Pending", "\(store.pendingCount) to send", Theme.ink2) }
+            return ("checkmark.circle.fill", "All synced", "", Theme.income)
+        }()
+        return HStack(spacing: 14) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(tint).frame(width: 22)
+            Text(title)
+            Spacer()
+            Text(detail).foregroundStyle(Theme.ink2)
+        }
+        .font(.system(size: 16, weight: .medium))
+        .padding(.horizontal, 16)
+        .frame(minHeight: 56)
+        .contentShape(Rectangle())
+        .onTapGesture { if store.sessionExpired { Task { await store.renewSession() } } }
+    }
+
+    private var identity: some View {
+        HStack(spacing: 16) {
+            AsyncImage(url: store.user?.photoURL.flatMap(URL.init(string:))) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Text(store.user?.initials ?? "·")
+                    .font(.system(size: 22, weight: .bold))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.lime)
+            }
+            .frame(width: 68, height: 68)
+            .clipShape(Circle())
+            VStack(alignment: .leading, spacing: 4) {
+                Text(store.user?.displayName ?? store.user?.firstName ?? "—").font(.system(size: 20, weight: .semibold))
+                Text(store.user?.email ?? "").font(.system(size: 14)).foregroundStyle(Theme.ink2)
+            }
+            Spacer()
+        }
+        .card(padding: 20)
+    }
+
+    private var divider: some View { Divider().padding(.leading, 52) }
+
+    private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: 0, content: content)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+    }
+
+    private func icon(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink2).frame(width: 22)
+    }
+
+    private func toggleRow(_ symbol: String, _ title: String, caption: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 14) {
+            icon(symbol)
+            Toggle(isOn: isOn) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                    Text(caption).font(.system(size: 12)).foregroundStyle(Theme.ink2)
+                }
+            }
+            .tint(Theme.income)
+        }
+        .font(.system(size: 16, weight: .medium))
+        .padding(.horizontal, 16)
+        .frame(minHeight: 60)
+    }
+
+    private func navRow(_ symbol: String, _ title: String, detail: String?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                icon(symbol)
+                Text(title)
+                Spacer()
+                if let detail { Text(detail).foregroundStyle(Theme.ink3) }
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink3)
+            }
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(Theme.ink)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 56)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func infoRow(_ symbol: String, _ title: String, _ value: String) -> some View {
+        HStack(spacing: 14) {
+            icon(symbol)
+            Text(title)
+            Spacer()
+            Text(value).foregroundStyle(Theme.ink2)
+        }
+        .font(.system(size: 16, weight: .medium))
+        .padding(.horizontal, 16)
+        .frame(minHeight: 52)
+    }
+
+    private var appVersion: String {
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        return "\(v) (\(b))"
+    }
+}
+
+/// Turning Face ID sign-in on needs the password once: it is checked against
+/// the server, then stored behind Face ID.
+private struct EnableBiometricsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppStore.self) private var store
+    let email: String
+    @State private var password = ""
+    @State private var busy = false
+    @State private var error: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Image(systemName: Biometrics.symbol)
+                .font(.system(size: 28))
+                .frame(width: 56, height: 56)
+                .background(Theme.lime, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Confirm your password").font(.system(size: 22, weight: .semibold))
+                Text("\(Biometrics.label) will use it to sign you in as \(email).")
+                    .font(.system(size: 14)).foregroundStyle(Theme.ink2)
+            }
+            SecureField("", text: $password, prompt: Text("Password").foregroundStyle(Theme.ink3))
+                .textContentType(.password)
+                .focused($focused)
+                .submitLabel(.done)
+                .onSubmit(confirm)
+                .font(.system(size: 17, weight: .medium))
+                .padding(.horizontal, 18)
+                .frame(height: 56)
+                .background(Theme.well, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            if let error {
+                Text(error).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.expense)
+            }
+            Button(action: confirm) {
+                if busy { ProgressView().tint(Theme.ink) } else { Text("Turn on \(Biometrics.label)") }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(password.isEmpty || busy)
+        }
+        .padding(24)
+        .onAppear { focused = true }
+    }
+
+    private func confirm() {
+        guard !password.isEmpty, !busy else { return }
+        busy = true
+        error = nil
+        Task {
+            do {
+                // Verifies the password and renews the session in one go.
+                _ = try await APIClient.shared.login(email: email, password: password)
+                try Biometrics.save(email: email, password: password)
+                Haptics.success()
+                store.show(.success("\(Biometrics.label) sign-in is on"))
+                dismiss()
+            } catch let failure as APIError {
+                error = failure.status == nil ? "Connect to the internet to confirm your password." : failure.localizedDescription
+            } catch {
+                self.error = AppStore.isNetwork(error) ? "Connect to the internet to confirm your password." : "Couldn't turn on \(Biometrics.label)."
+            }
+            busy = false
+        }
+    }
+}

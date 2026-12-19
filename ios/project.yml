@@ -1,0 +1,58 @@
+name: Finance
+options:
+  bundleIdPrefix: it.davideghiotto
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: DA596D32QB
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "2"
+targets:
+  Finance:
+    type: application
+    platform: iOS
+    sources:
+      - path: Finance
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: it.davideghiotto.finance
+        PRODUCT_NAME: Finance
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Finance
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UIUserInterfaceStyle: Light
+        INFOPLIST_KEY_NSFaceIDUsageDescription: Unlock Finance with Face ID.
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        ENABLE_PREVIEWS: YES
+  FinanceTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: FinanceTests
+    dependencies:
+      - target: Finance
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: it.davideghiotto.finance.tests
+schemes:
+  Finance:
+    build:
+      targets:
+        Finance: all
+        FinanceTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - FinanceTests
+    archive:
+      config: Release

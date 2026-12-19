@@ -1,0 +1,469 @@
+import SwiftUI
+
+/// Two steps, like a payments app: amount on a big keypad, then the details.
+/// Editing opens straight on the details; tapping the amount goes back.
+struct ComposerView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    let composer: Composer
+
+    enum Step { case amount, details }
+
+    @State private var step: Step
+    @State private var type: TransactionType
+    @State private var amountText: String
+    @State private var categoryId: String?
+    @State private var note: String
+    @State private var date: Date
+    @State private var tagId: String?
+    @State private var repeatMonthly = false
+    @State private var saving = false
+    @State private var confirmDelete = false
+    @FocusState private var noteFocused: Bool
+
+    init(composer: Composer) {
+        self.composer = composer
+        let t = composer.editing
+        _step = State(initialValue: t == nil && !composer.startOnDetails ? .amount : .details)
+        _type = State(initialValue: t?.type ?? composer.type)
+        _amountText = State(initialValue: t.map { Keypad.text(for: $0.amount) } ?? (composer.startOnDetails ? "42,5" : ""))
+        _categoryId = State(initialValue: t?.category)
+        _note = State(initialValue: t?.description ?? "")
+        _date = State(initialValue: t?.day ?? .now)
+        _tagId = State(initialValue: t?.tag)
+    }
+
+    private var amount: Double { Keypad.value(of: amountText) }
+    private var isEditing: Bool { composer.editing != nil }
+
+    var body: some View {
+        ZStack {
+            Theme.canvas.ignoresSafeArea()
+            switch step {
+            case .amount:
+                amountStep.transition(.asymmetric(insertion: .move(edge: .leading), removal: .move(edge: .leading)).combined(with: .opacity))
+            case .details:
+                detailsStep.transition(.asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .trailing)).combined(with: .opacity))
+            }
+        }
+        .animation(.smooth(duration: 0.35), value: step)
+        .interactiveDismissDisabled(saving)
+    }
+
+    // MARK: Step 1 — amount
+
+    private var amountStep: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button { dismiss() } label: { RoundIcon(symbol: "xmark", size: 44, fill: Theme.surface) }
+                Spacer()
+                typeToggle
+                Spacer()
+                Color.clear.frame(width: 44, height: 44)
+            }
+            .padding(.horizontal, Theme.pad)
+            .padding(.top, 18)
+
+            Spacer(minLength: 12)
+
+            VStack(spacing: 10) {
+                amountDisplay
+                Text(type == .expense ? "How much did you spend?" : "How much came in?")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Theme.ink2)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 30)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
+            .padding(.horizontal, Theme.pad)
+
+            Spacer(minLength: 12)
+
+            HStack(spacing: 8) {
+                ForEach([5, 10, 20, 50, 100], id: \.self) { n in
+                    Button {
+                        Haptics.tap()
+                        amountText = Keypad.text(for: amount + Double(n))
+                    } label: {
+                        Text("+\(n)")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.ink)
+                            .frame(maxWidth: .infinity, minHeight: 38)
+                            .background(Theme.surface, in: Capsule())
+                    }
+                    .buttonStyle(.pressable)
+                }
+            }
+            .padding(.horizontal, Theme.pad)
+
+            Keypad(text: $amountText)
+                .padding(.horizontal, Theme.pad)
+                .padding(.top, 14)
+
+            Button {
+                Haptics.tap()
+                step = .details
+            } label: {
+                Text(isEditing ? "Done" : "Continue")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(amount <= 0)
+            .padding(.horizontal, Theme.pad)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
+        }
+    }
+
+    private var typeToggle: some View {
+        HStack(spacing: 4) {
+            ForEach(TransactionType.allCases) { option in
+                Button {
+                    guard type != option else { return }
+                    Haptics.select()
+                    withAnimation(.snappy) {
+                        type = option
+                        if let id = categoryId, store.category(id)?.type != option { categoryId = nil }
+                    }
+                } label: {
+                    Text(option.label)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(type == option ? Theme.ink : Theme.ink2)
+                        .padding(.horizontal, 18)
+                        .frame(height: 38)
+                        .background {
+                            if type == option { Capsule().fill(Theme.lime) }
+                        }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(Theme.surface, in: Capsule())
+    }
+
+    private var amountDisplay: some View {
+        let parts = amountText.split(separator: ",", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        let whole = Keypad.grouped(parts.first.flatMap { $0.isEmpty ? nil : $0 } ?? "0")
+        let hasComma = amountText.contains(",")
+        let cents = parts.count > 1 ? parts[1] : ""
+        return HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(type == .expense ? "−" : "+").foregroundStyle(Theme.ink3)
+            Text("€").font(.display(34, .semibold)).foregroundStyle(Theme.ink3).padding(.trailing, 4)
+            Text(whole).foregroundStyle(amountText.isEmpty ? Theme.ink3 : Theme.ink)
+            if hasComma {
+                Text(",\(cents)").foregroundStyle(Theme.ink)
+            }
+            BlinkingCursor().frame(width: 3, height: 46).padding(.leading, 3).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 6 }
+            if !hasComma {
+                Text(",00").foregroundStyle(Theme.ink3.opacity(0.6))
+            }
+        }
+        .font(.display(54, .semibold))
+        .tracking(-1.4)
+        .lineLimit(1)
+        .minimumScaleFactor(0.5)
+        .padding(.horizontal, 20)
+        .contentTransition(.numericText())
+        .animation(.snappy(duration: 0.18), value: amountText)
+    }
+
+    // MARK: Step 2 — details
+
+    private var detailsStep: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button {
+                    Haptics.tap()
+                    noteFocused = false
+                    step = .amount
+                } label: { RoundIcon(symbol: "chevron.left", size: 44) }
+                Spacer()
+                Text(isEditing ? "Edit \(type.label.lowercased())" : "New \(type.label.lowercased())")
+                    .font(.system(size: 18, weight: .semibold))
+                Spacer()
+                Button { dismiss() } label: { RoundIcon(symbol: "xmark", size: 44) }
+            }
+            .padding(.horizontal, Theme.pad)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+
+            ScrollView {
+                VStack(spacing: 14) {
+                    amountSummary
+                    categoryGrid
+                    detailsCard
+                    if isEditing { deleteButton }
+                }
+                .padding(.horizontal, Theme.pad)
+                .padding(.bottom, 20)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .scrollIndicators(.hidden)
+
+            Button(action: save) {
+                if saving { ProgressView().tint(Theme.ink) }
+                else { Text(isEditing ? "Save changes" : "Add \(type.label.lowercased())") }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(categoryId == nil || amount <= 0 || saving)
+            .padding(.horizontal, Theme.pad)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+            .background(Theme.canvas)
+        }
+        .confirmationDialog("Delete this transaction?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                guard let t = composer.editing else { return }
+                Haptics.success()
+                dismiss()
+                store.delete(t)
+            }
+        } message: {
+            Text("This can't be undone.")
+        }
+    }
+
+    private var amountSummary: some View {
+        Button {
+            Haptics.tap()
+            noteFocused = false
+            step = .amount
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(type == .expense ? "You spent" : "You received")
+                        .font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink2)
+                    AmountView(value: amount, size: 32)
+                }
+                Spacer()
+                RoundIcon(symbol: "pencil", size: 40, fill: Theme.well, tint: Theme.ink2)
+            }
+            .card()
+        }
+        .buttonStyle(.pressable)
+    }
+
+    private var categoryGrid: some View {
+        let options = store.categories(for: type)
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("Category").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
+            if options.isEmpty {
+                Text("No \(type.label.lowercased()) categories yet. Add them from the web app.")
+                    .font(.system(size: 14)).foregroundStyle(Theme.ink2)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 14) {
+                ForEach(options) { category in
+                    let selected = categoryId == category.id
+                    Button {
+                        Haptics.select()
+                        withAnimation(.snappy(duration: 0.2)) { categoryId = category.id }
+                    } label: {
+                        VStack(spacing: 7) {
+                            CategoryAvatar(category: category, size: 52)
+                                .overlay(Circle().stroke(selected ? Theme.ink : .clear, lineWidth: 2.5).padding(-4))
+                                .overlay(alignment: .bottomTrailing) {
+                                    if selected {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 10, weight: .heavy))
+                                            .foregroundStyle(Theme.ink)
+                                            .frame(width: 20, height: 20)
+                                            .background(Theme.lime, in: Circle())
+                                            .offset(x: 4, y: 4)
+                                            .transition(.scale)
+                                    }
+                                }
+                            Text(category.title)
+                                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? Theme.ink : Theme.ink2)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 4)
+                    }
+                    .buttonStyle(.pressable)
+                }
+            }
+        }
+        .card()
+    }
+
+    private var detailsCard: some View {
+        VStack(spacing: 0) {
+            row("text.alignleft") {
+                TextField("", text: $note, prompt: Text("Description").foregroundStyle(Theme.ink3))
+                    .focused($noteFocused)
+                    .submitLabel(.done)
+            }
+            Divider().padding(.leading, 52)
+            row("calendar") {
+                HStack(spacing: 8) {
+                    quickDate("Today", .now)
+                    quickDate("Yesterday", Calendar.current.date(byAdding: .day, value: -1, to: .now)!)
+                    Spacer(minLength: 0)
+                    DatePicker("", selection: $date, in: ...Date.now.addingTimeInterval(86400 * 366), displayedComponents: .date)
+                        .labelsHidden()
+                }
+            }
+            Divider().padding(.leading, 52)
+            row("number") {
+                Menu {
+                    Button("No tag") { tagId = nil }
+                    ForEach(store.tags) { tag in Button(tag.name) { tagId = tag.id } }
+                } label: {
+                    HStack {
+                        Text(store.tag(tagId)?.name ?? "Add a tag")
+                            .foregroundStyle(tagId == nil ? Theme.ink3 : Theme.ink)
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ink3)
+                    }
+                }
+            }
+            if !isEditing || composer.editing?.recurringId == nil {
+                Divider().padding(.leading, 52)
+                row("repeat") {
+                    Toggle(isOn: $repeatMonthly) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Repeat monthly").foregroundStyle(Theme.ink)
+                            Text("On day \(Calendar.current.component(.day, from: date)) of every month")
+                                .font(.system(size: 12)).foregroundStyle(Theme.ink2)
+                        }
+                    }
+                    .tint(Theme.income)
+                }
+            }
+        }
+        .font(.system(size: 16, weight: .medium))
+        .padding(.vertical, 4)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+    }
+
+    private func quickDate(_ title: String, _ value: Date) -> some View {
+        let selected = Calendar.current.isDate(date, inSameDayAs: value)
+        return Button {
+            Haptics.select()
+            date = value
+        } label: {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 11)
+                .frame(height: 30)
+                .background(selected ? Theme.lime : Theme.well, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func row<Content: View>(_ symbol: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink2).frame(width: 22)
+            content()
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 56)
+    }
+
+    private var deleteButton: some View {
+        Button(role: .destructive) { confirmDelete = true } label: {
+            Label("Delete transaction", systemImage: "trash")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Theme.expense)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(Theme.expense.opacity(0.08), in: Capsule())
+        }
+        .buttonStyle(.pressable)
+    }
+
+    // MARK: Save
+
+    private func save() {
+        guard let categoryId, amount > 0, !saving else { return }
+        saving = true
+        noteFocused = false
+        let payload = TransactionPayload(
+            date: date, amount: amount, description: note.trimmingCharacters(in: .whitespacesAndNewlines),
+            category: categoryId, type: type, tag: tagId,
+            recurringId: composer.editing?.recurringId,
+            createdAt: composer.editing?.createdAt ?? Date.now.timeIntervalSince1970 * 1000)
+        // Applied locally at once and queued; the outbox syncs it now or later.
+        store.save(payload, editing: composer.editing, repeatMonthly: repeatMonthly)
+        Haptics.success()
+        let done = isEditing ? "Saved" : "\(type.label) added"
+        store.show(store.isOnline ? .success(done) : .info("\(done) · syncs when online"))
+        dismiss()
+    }
+}
+
+// MARK: Keypad
+
+struct Keypad: View {
+    @Binding var text: String
+
+    private let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ",", "0", "⌫"]
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+            ForEach(keys, id: \.self) { key in
+                Button { press(key) } label: {
+                    Group {
+                        if key == "⌫" { Image(systemName: "delete.left").font(.system(size: 22, weight: .medium)) }
+                        else { Text(key).font(.system(size: 28, weight: .medium)) }
+                    }
+                    .foregroundStyle(Theme.ink)
+                    .frame(maxWidth: .infinity, minHeight: 58)
+                    .background(Theme.surface, in: Capsule())
+                }
+                .buttonStyle(.pressable)
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+                    if key == "⌫" { Haptics.success(); text = "" }
+                })
+            }
+        }
+    }
+
+    private func press(_ key: String) {
+        Haptics.soft()
+        switch key {
+        case "⌫":
+            if !text.isEmpty { text.removeLast() }
+        case ",":
+            if !text.contains(",") { text = (text.isEmpty ? "0" : text) + "," }
+        default:
+            let parts = text.split(separator: ",", omittingEmptySubsequences: false)
+            if parts.count == 2, parts[1].count >= 2 { return }
+            if parts.count == 1, parts[0].count >= 7 { return }
+            if text == "0" { text = key } else { text += key }
+        }
+    }
+
+    static func value(of text: String) -> Double {
+        Double(text.replacingOccurrences(of: ",", with: ".")) ?? 0
+    }
+
+    static func text(for value: Double) -> String {
+        let rounded = (value * 100).rounded() / 100
+        if rounded == rounded.rounded() { return String(Int(rounded)) }
+        return String(format: "%.2f", rounded).replacingOccurrences(of: ".", with: ",")
+    }
+
+    /// "12345" -> "12.345"
+    static func grouped(_ digits: String) -> String {
+        guard let n = Int(digits) else { return digits }
+        let f = NumberFormatter()
+        f.locale = Locale(identifier: "de_DE")
+        f.numberStyle = .decimal
+        return f.string(from: NSNumber(value: n)) ?? digits
+    }
+}
+
+struct BlinkingCursor: View {
+    @State private var on = true
+    var body: some View {
+        Capsule().fill(Theme.lime.mix(with: Theme.ink, by: 0.15))
+            .opacity(on ? 1 : 0)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 0.55).repeatForever()) { on = false }
+            }
+    }
+}

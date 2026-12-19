@@ -1,0 +1,5 @@
+Finance.xcodeproj/
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/

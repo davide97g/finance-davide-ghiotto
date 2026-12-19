@@ -21,6 +21,27 @@ bun run token create <name> --scope read|write   # API token for another service
 docker compose up -d --build   # Whole stack locally: postgres + api + nginx
 ```
 
+### iOS app (`ios/`)
+
+Native SwiftUI client (iOS 18+) against the same `/api`. XcodeGen project: `project.yml` is the source, `Finance.xcodeproj` is generated and ignored. Use Xcode 27 (`/Applications/Xcode.app`); the selected `Xcode_26.1.1` has no iOS platform installed.
+
+```bash
+cd ios
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+xcodegen generate
+xcodebuild -project Finance.xcodeproj -scheme Finance -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath build build
+xcrun simctl launch booted it.davideghiotto.finance -demo -initialTab stats   # DEBUG sample data, no network
+xcodebuild ... -configuration Release -destination 'id=<udid>' -allowProvisioningUpdates build
+xcrun devicectl device install app --device <udid> build/Build/Products/Release-iphoneos/Finance.app
+```
+
+`xcodebuild test ...` runs `FinanceTests` (offline outbox / sync, against a stubbed URLProtocol).
+
+- Auth: reads the `fin_session` JWT from the login response, keeps it in the Keychain, sends it as `Authorization: Bearer`. Optional Face ID sign-in (`Core/Biometrics.swift`) stores email + password behind `.biometryCurrentSet` and renews the session with them when it lapses; password stays the default.
+- Offline first (`Core/AppStore.swift`, `Core/Persistence.swift`): last server state + outbox in `ledger.json` (Application Support). Writes apply locally at once (`local-` ids) and replay in order when the server is reachable; server reads are overlaid with queued writes. SSE `/api/events` triggers re-reads.
+- Runs the recurring catch-up (port of `src/services/recurring.ts`) when online, like the web Family page.
+- Category names carry emoji (`travel ✈️`): `Category.emoji` is the avatar, `Category.title` the label.
+
 ## Tech Stack
 
 - **React 18** with React Router v6 (lazy-loaded pages)

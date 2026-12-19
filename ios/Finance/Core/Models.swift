@@ -1,0 +1,201 @@
+import Foundation
+
+/// Mirrors `src/models/*` in the web app. The API serializes exactly these
+/// shapes (see `backend/src/lib/serialize.ts`): optional fields are omitted,
+/// never null, and `amount` is always a positive number.
+
+enum TransactionType: String, Codable, CaseIterable, Identifiable {
+    case expense
+    case earning
+
+    var id: String { rawValue }
+    var label: String { self == .expense ? "Expense" : "Income" }
+}
+
+struct AppUser: Codable, Equatable {
+    let uid: String
+    let email: String?
+    let displayName: String?
+    let photoURL: String?
+    let isAdmin: Bool?
+
+    var firstName: String {
+        let name = displayName ?? email ?? ""
+        return name.split(separator: " ").first.map(String.init)
+            ?? name.split(separator: "@").first.map(String.init) ?? ""
+    }
+
+    var initials: String {
+        let source = displayName ?? email ?? "?"
+        let parts = source.split(separator: " ").prefix(2)
+        return parts.compactMap(\.first).map(String.init).joined().uppercased()
+    }
+}
+
+struct Transaction: Codable, Identifiable, Hashable {
+    var id: String
+    var date: String          // YYYY-MM-DD
+    var month: String         // "January" … "December"
+    var year: String          // "2026"
+    var amount: Double
+    var description: String
+    var category: String      // category id
+    var type: TransactionType
+    var tag: String?
+    var recurringId: String?
+    var createdAt: Double?
+
+    var day: Date { DateFormatting.day(from: date) ?? .distantPast }
+    var signedAmount: Double { type == .expense ? -amount : amount }
+    var yearValue: Int { Int(year) ?? 0 }
+    /// Created on this device and not on the server yet.
+    var isLocal: Bool { id.hasPrefix(Transaction.localPrefix) }
+
+    static let localPrefix = "local-"
+
+    init(id: String, date: String, month: String, year: String, amount: Double, description: String,
+         category: String, type: TransactionType, tag: String? = nil, recurringId: String? = nil, createdAt: Double? = nil) {
+        self.id = id; self.date = date; self.month = month; self.year = year; self.amount = amount
+        self.description = description; self.category = category; self.type = type; self.tag = tag
+        self.recurringId = recurringId; self.createdAt = createdAt
+    }
+
+    init(id: String, payload p: TransactionPayload) {
+        self.init(id: id, date: p.date, month: p.month, year: p.year, amount: p.amount, description: p.description,
+                  category: p.category, type: p.type, tag: p.tag, recurringId: p.recurringId,
+                  createdAt: p.createdAt.map(Double.init))
+    }
+}
+
+/// Body for create/update; the API takes the transaction without its id.
+struct TransactionPayload: Codable, Hashable {
+    var date: String
+    var month: String
+    var year: String
+    var amount: Double
+    var description: String
+    var category: String
+    var type: TransactionType
+    var tag: String?
+    var recurringId: String?
+    /// Unix ms. A whole number: the column is `bigint`, and a fractional value
+    /// makes Postgres reject the insert (500).
+    var createdAt: Int64?
+
+    init(date: Date, amount: Double, description: String, category: String,
+         type: TransactionType, tag: String?, recurringId: String? = nil, createdAt: Double? = nil) {
+        self.date = DateFormatting.iso(date)
+        self.month = DateFormatting.monthName(of: date)
+        self.year = String(Calendar.current.component(.year, from: date))
+        self.amount = (amount * 100).rounded() / 100
+        self.description = description
+        self.category = category
+        self.type = type
+        self.tag = tag
+        self.recurringId = recurringId
+        self.createdAt = createdAt.map { Int64($0.rounded()) }
+    }
+}
+
+struct Category: Codable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var type: TransactionType
+    var color: String?
+    var description: String?
+    var excludeFromBudget: Bool?
+}
+
+struct Tag: Codable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var color: String?
+    var description: String?
+}
+
+struct RecurringPayload: Codable, Hashable {
+    var description: String
+    var amount: Double
+    var category: String
+    var type: TransactionType
+    var tag: String?
+    var dayOfMonth: Int
+    var active: Bool
+    var lastPeriod: String   // YYYY-MM
+    var createdAt: Int64
+}
+
+struct Recurring: Codable, Identifiable {
+    var id: String
+    var description: String
+    var amount: Double
+    var category: String
+    var type: TransactionType
+    var tag: String?
+    var dayOfMonth: Int
+    var active: Bool
+    var lastPeriod: String
+    var createdAt: Int64?
+}
+
+struct CategoryUsage: Codable {
+    var counts: [String: Int]
+    var lastRefreshed: String?
+}
+
+/// A calendar month the app can show; `year`/`month` match the API's strings.
+struct MonthKey: Hashable, Comparable, Identifiable {
+    let year: Int
+    let month: Int   // 1…12
+
+    var id: String { "\(year)-\(month)" }
+    static var current: MonthKey {
+        let c = Calendar.current.dateComponents([.year, .month], from: .now)
+        return MonthKey(year: c.year!, month: c.month!)
+    }
+
+    var name: String { DateFormatting.months[month - 1] }
+    var short: String { String(name.prefix(3)) }
+    var yearString: String { String(year) }
+    var title: String { "\(name) \(year)" }
+    var isCurrent: Bool { self == .current }
+
+    var previous: MonthKey { month == 1 ? MonthKey(year: year - 1, month: 12) : MonthKey(year: year, month: month - 1) }
+    var next: MonthKey { month == 12 ? MonthKey(year: year + 1, month: 1) : MonthKey(year: year, month: month + 1) }
+
+    var firstDay: Date { Calendar.current.date(from: DateComponents(year: year, month: month, day: 1))! }
+
+    static func < (a: MonthKey, b: MonthKey) -> Bool { (a.year, a.month) < (b.year, b.month) }
+}
+
+enum DateFormatting {
+    static let months = ["January", "February", "March", "April", "May", "June", "July",
+                         "August", "September", "October", "November", "December"]
+    static let monthIndex = Dictionary(uniqueKeysWithValues: months.enumerated().map { ($1, $0) })
+
+    private static let isoFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .current
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    static func iso(_ date: Date) -> String { isoFormatter.string(from: date) }
+    static func day(from iso: String) -> Date? { isoFormatter.date(from: String(iso.prefix(10))) }
+    static func monthName(of date: Date) -> String { months[Calendar.current.component(.month, from: date) - 1] }
+
+    static func period(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month], from: date)
+        return String(format: "%04d-%02d", c.year!, c.month!)
+    }
+
+    /// "Today", "Yesterday", or "Mon 14 Dec".
+    static func sectionTitle(_ date: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return "Today" }
+        if cal.isDateInYesterday(date) { return "Yesterday" }
+        return date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+    }
+}
