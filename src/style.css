@@ -2,102 +2,123 @@
 @tailwind components;
 @tailwind utilities;
 
-@font-face {
-	font-family: "Montserrat";
-	src: url("/fonts/Montserrat-VariableFont_wght.ttf");
-}
-@font-face {
-	font-family: "Montserrat-Italic";
-	src: url("/fonts/Montserrat-Italic-VariableFont_wght.ttf");
-}
-
 @layer base {
+	/* iOS Theme.swift, as RGB triplets so Tailwind can add opacity. */
 	:root {
-		--background: 140 12% 92%;
-		--foreground: 0 0% 10%;
-		--card: 0 0% 100%;
-		--card-foreground: 0 0% 10%;
-		--popover: 0 0% 100%;
-		--popover-foreground: 0 0% 10%;
-		--primary: 0 0% 10%;
-		--primary-foreground: 0 0% 100%;
-		--secondary: 210 40% 96%;
-		--secondary-foreground: 0 0% 10%;
-		--muted: 210 40% 96%;
-		--muted-foreground: 215 16% 47%;
-		--accent: 210 40% 96%;
-		--accent-foreground: 0 0% 10%;
-		--border: 214 32% 91%;
-		--input: 214 32% 91%;
-		--ring: 215 20% 65%;
+		--canvas: 239 240 236;
+		--surface: 255 255 255;
+		--well: 244 245 241;
+		--chip: 233 235 229;
+		--line: 227 229 223;
+		--ink: 18 20 17;
+		--ink2: 108 112 105;
+		--ink3: 163 167 159;
+		--lime: 212 243 106;
+		--on-lime: 18 20 17;
+		--lime-soft: 237 248 201;
+		--lime-ink: 60 74 16;
+		--income: 46 139 71;
+		--expense: 210 59 59;
+		--violet: 123 108 246;
+		--violet-soft: 236 234 254;
+		--pill: 18 20 17;
+		--on-pill: 212 243 106;
+		--rim: 255 255 255;
+		--toast: 18 20 17;
+		--warn: 217 138 28;
+		--warn-soft: 255 244 220;
+		color-scheme: light;
 	}
 
 	.dark {
-		--background: 0 0% 7%;
-		--foreground: 0 0% 90%;
-		--card: 0 0% 12%;
-		--card-foreground: 0 0% 90%;
-		--popover: 0 0% 12%;
-		--popover-foreground: 0 0% 90%;
-		--primary: 0 0% 90%;
-		--primary-foreground: 0 0% 7%;
-		--secondary: 0 0% 16%;
-		--secondary-foreground: 0 0% 90%;
-		--muted: 0 0% 16%;
-		--muted-foreground: 0 0% 64%;
-		--accent: 0 0% 16%;
-		--accent-foreground: 0 0% 90%;
-		--border: 0 0% 20%;
-		--input: 0 0% 20%;
-		--ring: 0 0% 40%;
+		--canvas: 13 14 12;
+		--surface: 26 28 25;
+		--well: 36 39 35;
+		--chip: 44 47 43;
+		--line: 46 49 45;
+		--ink: 242 244 239;
+		--ink2: 163 167 159;
+		--ink3: 111 115 108;
+		--lime-soft: 44 54 18;
+		--lime-ink: 212 243 106;
+		--income: 91 203 122;
+		--expense: 255 110 110;
+		--violet: 169 159 255;
+		--violet-soft: 37 34 61;
+		--pill: 212 243 106;
+		--on-pill: 18 20 17;
+		--rim: 58 61 57;
+		--toast: 44 47 43;
+		--warn: 242 176 74;
+		--warn-soft: 58 46 18;
+		color-scheme: dark;
 	}
 }
 
 :root {
-	font-family: "Montserrat", Inter, Avenir, Helvetica, Arial, sans-serif;
+	--font-sans:
+		-apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Segoe UI", Roboto,
+		system-ui, sans-serif;
+	--font-display:
+		-apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, "Segoe UI",
+		Roboto, system-ui, sans-serif;
+	font-family: var(--font-sans);
 	font-size: 16px;
-	line-height: 24px;
+	line-height: 1.4;
 	font-weight: 400;
-
 	font-synthesis: none;
 	text-rendering: optimizeLegibility;
 	-webkit-font-smoothing: antialiased;
 	-moz-osx-font-smoothing: grayscale;
 	-webkit-text-size-adjust: 100%;
-
-	background-color: hsl(var(--background));
+	-webkit-tap-highlight-color: transparent;
+	background-color: rgb(var(--canvas));
 }
 body {
-	background-color: hsl(var(--background)) !important;
-	color: hsl(var(--foreground));
-	font-family:
-		"Montserrat", Inter, Avenir, Helvetica, Arial, sans-serif !important;
+	background-color: rgb(var(--canvas)) !important;
+	color: rgb(var(--ink));
+	font-family: var(--font-sans) !important;
 }
 html,
 body {
 	width: 100%;
 	height: 100%;
 	margin: 0;
+	overscroll-behavior-y: none;
 }
 
-input[type="date"] {
-	color-scheme: dark;
+/* Amounts: fixed-width digits, tight tracking, like the iOS display font. */
+.num {
+	font-family: var(--font-display);
+	font-variant-numeric: tabular-nums;
+	letter-spacing: -0.02em;
 }
-.dark input[type="date"] {
-	color-scheme: dark;
+
+/* Liquid-glass capsule for the floating tab bar. */
+.glass {
+	background: rgb(var(--surface) / 0.62);
+	backdrop-filter: blur(24px) saturate(1.8);
+	-webkit-backdrop-filter: blur(24px) saturate(1.8);
+	box-shadow:
+		inset 0 0 0 1px rgb(var(--rim) / 0.7),
+		0 18px 40px -16px rgb(0 0 0 / 0.35),
+		0 2px 10px -2px rgb(0 0 0 / 0.12);
 }
-:root:not(.dark) input[type="date"] {
-	color-scheme: dark;
+
+.pressable {
+	transition:
+		transform 0.18s cubic-bezier(0.32, 0.72, 0, 1),
+		opacity 0.18s ease;
 }
-::-webkit-calendar-picker-indicator {
-	filter: invert(1);
+.pressable:active {
+	transform: scale(0.96);
+	opacity: 0.85;
 }
 
 #app {
 	margin: 0;
-	text-align: center;
-	height: 100vh;
-	width: 100vw;
+	min-height: 100dvh;
+	width: 100%;
 }
 
 @keyframes fadeSlideIn {
@@ -111,89 +132,21 @@ input[type="date"] {
 	}
 }
 
-/* Toast overrides */
-[data-sonner-toaster] {
-	--normal-bg: hsl(var(--card));
-	--normal-border: transparent;
-	font-family: "Montserrat", sans-serif !important;
-}
-
+/* Sonner (left in a few settings dialogs): same dark pill as the app toast. */
 [data-sonner-toast] {
-	--border-radius: 14px;
-	border-radius: 14px !important;
-	padding: 14px 16px !important;
-	box-shadow:
-		0 4px 24px rgba(0, 0, 0, 0.08),
-		0 1px 3px rgba(0, 0, 0, 0.04) !important;
-	border: 1px solid hsl(var(--border)) !important;
-	backdrop-filter: blur(12px);
-	-webkit-backdrop-filter: blur(12px);
-	background: hsl(var(--card) / 0.92) !important;
-	gap: 10px !important;
+	border-radius: 999px !important;
+	background: rgb(var(--toast)) !important;
+	color: #fff !important;
+	border: none !important;
+	box-shadow: 0 10px 30px -10px rgb(0 0 0 / 0.4) !important;
+	font-family: var(--font-sans) !important;
 }
-
-.dark [data-sonner-toast] {
-	box-shadow:
-		0 4px 24px rgba(0, 0, 0, 0.3),
-		0 1px 3px rgba(0, 0, 0, 0.2) !important;
-}
-
-[data-sonner-toast] [data-icon] {
-	width: 20px !important;
-	height: 20px !important;
-}
-
-[data-sonner-toast] [data-icon] svg {
-	width: 20px !important;
-	height: 20px !important;
-}
-
 [data-sonner-toast] [data-title] {
 	font-weight: 600 !important;
-	font-size: 13px !important;
-	letter-spacing: -0.01em;
-	color: hsl(var(--foreground)) !important;
-	text-align: left !important;
+	color: #fff !important;
 }
-
 [data-sonner-toast] [data-description] {
-	font-weight: 400 !important;
-	font-size: 12px !important;
-	color: hsl(var(--muted-foreground)) !important;
-	margin-top: 1px !important;
-	text-align: left !important;
-}
-
-[data-sonner-toast][data-type="success"] {
-	border-left: 3px solid #3f8600 !important;
-}
-
-[data-sonner-toast][data-type="success"] [data-icon] {
-	color: #3f8600 !important;
-}
-
-[data-sonner-toast][data-type="error"] {
-	border-left: 3px solid #cf1322 !important;
-}
-
-[data-sonner-toast][data-type="error"] [data-icon] {
-	color: #cf1322 !important;
-}
-
-[data-sonner-toast][data-type="warning"] {
-	border-left: 3px solid #d97706 !important;
-}
-
-[data-sonner-toast][data-type="warning"] [data-icon] {
-	color: #d97706 !important;
-}
-
-[data-sonner-toast][data-type="info"] {
-	border-left: 3px solid #2563eb !important;
-}
-
-[data-sonner-toast][data-type="info"] [data-icon] {
-	color: #2563eb !important;
+	color: rgb(255 255 255 / 0.7) !important;
 }
 
 /* Splash screen animations */

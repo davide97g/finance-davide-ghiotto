@@ -17,12 +17,7 @@ ReactDOM.createRoot(rootElement).render(
 			<App />
 			<Toaster
 				position="top-center"
-				toastOptions={{
-					className: "custom-toast",
-					style: {
-						fontFamily: "'Montserrat', sans-serif",
-					},
-				}}
+				toastOptions={{ className: "custom-toast" }}
 			/>
 		</BrowserRouter>
 	</React.StrictMode>,

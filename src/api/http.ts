@@ -6,6 +6,8 @@
  * and proxies `/api` to the backend, which keeps the cookie first-party; in
  * dev, Vite proxies the same path.
  */
+import { demoEnabled } from "./demoFlag";
+
 const BASE_URL = import.meta.env.VITE_API_URL || "/api";
 
 /**
@@ -43,12 +45,19 @@ interface RequestOptions {
 	priority?: "high" | "low" | "auto";
 }
 
+/** Dev-only sample backend (`?demo`); the whole branch is dropped from builds. */
+export const DEMO = import.meta.env.DEV && demoEnabled();
+
 const request = async <T>(
 	method: string,
 	path: string,
 	body?: unknown,
 	options?: RequestOptions,
 ): Promise<T> => {
+	if (import.meta.env.DEV && DEMO) {
+		const { demoRequest } = await import("./demo");
+		return (await demoRequest(method, path, body)) as T;
+	}
 	const headers: Record<string, string> = { "X-Client-Id": CLIENT_ID };
 	if (body !== undefined) headers["Content-Type"] = "application/json";
 

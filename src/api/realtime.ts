@@ -7,7 +7,7 @@
  * by itself, so a dropped connection needs no handling beyond re-reading on
  * the next event.
  */
-import { BASE_URL, CLIENT_ID } from "./http";
+import { BASE_URL, CLIENT_ID, DEMO } from "./http";
 
 export type Collection =
 	| "transactions"
@@ -29,7 +29,7 @@ const listeners = new Map<Collection, Set<Listener>>();
 let source: EventSource | null = null;
 
 const openSource = () => {
-	if (source) return;
+	if (source || DEMO) return;
 	source = new EventSource(`${BASE_URL}/events`, { withCredentials: true });
 	source.addEventListener("change", (event) => {
 		try {

@@ -1,35 +1,51 @@
-import { ApiError } from "../../api/http";
+import { Dates, Money } from "../../ui/format";
 
-export const card =
-	"rounded-2xl bg-card/70 backdrop-blur-sm border border-card/80 shadow-sm overflow-hidden";
-export const label =
-	"text-[11px] font-medium text-muted-foreground uppercase tracking-wide";
+/** The fields every bank row shares (month view and inbox). */
+interface MovementLike {
+	type: "expense" | "earning";
+	amount: number;
+	currency: string;
+	counterparty: string | null;
+	description: string;
+}
 
-/** Italian format with a separator from the thousands on (`9.254,67 €`). */
-export const money = (amount: number, currency = "EUR") =>
-	new Intl.NumberFormat("it-IT", {
-		style: "currency",
-		currency,
-		// Italian only groups from five digits by default.
-		useGrouping: "always" as unknown as boolean,
-	}).format(amount);
+/** Who the money went to or came from; the bank's text when there's no counterparty. */
+export const payee = (m: MovementLike) =>
+	(m.counterparty?.trim() ? m.counterparty : m.description) || "Movement";
 
-export const shortDate = (iso: string) =>
-	new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+export const signedAmount = (m: MovementLike) =>
+	m.type === "expense" ? -m.amount : m.amount;
 
-export const ago = (iso: string | null) => {
-	if (!iso) return "never";
-	const minutes = Math.round((Date.now() - Date.parse(iso)) / 60_000);
-	if (minutes < 60) return `${minutes} min ago`;
-	const hours = Math.round(minutes / 60);
-	if (hours < 48) return `${hours} h ago`;
-	return `${Math.round(hours / 24)} days ago`;
-};
+export const isEuro = (m: MovementLike) => m.currency === "EUR";
 
-export const errorText = (error: unknown) => {
-	if (error instanceof ApiError) {
-		const detail = error.body?.detail ?? error.body?.error;
-		return typeof detail === "string" ? detail : error.message;
-	}
-	return error instanceof Error ? error.message : String(error);
-};
+const plain = new Intl.NumberFormat("de-DE", {
+	minimumFractionDigits: 2,
+	maximumFractionDigits: 2,
+});
+
+/** "+€ 12,00", or "−12,00" when booked in another currency (shown beside it). */
+export const amountText = (m: MovementLike) =>
+	isEuro(m)
+		? Money.format(signedAmount(m), true)
+		: `${m.type === "expense" ? "−" : "+"}${plain.format(m.amount)}`;
+
+export const plainAmount = (n: number) => plain.format(n);
+
+/** "14 Dec" */
+export const dayShort = (iso: string) => Dates.short(Dates.parse(iso));
+
+/** "14 December 2026" */
+export const dayLong = (iso: string) =>
+	Dates.parse(iso).toLocaleDateString("en-GB", {
+		day: "numeric",
+		month: "long",
+		year: "numeric",
+	});
+
+/** "14 Dec 2026" */
+export const dayMedium = (iso: string) =>
+	Dates.parse(iso).toLocaleDateString("en-GB", {
+		day: "numeric",
+		month: "short",
+		year: "numeric",
+	});

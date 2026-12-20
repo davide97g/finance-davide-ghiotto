@@ -13,15 +13,15 @@ export default defineConfig({
       base: "/",
       srcDir: "src",
       filename: "sw.ts",
-      includeAssets: ["/favicon.png"],
+      includeAssets: ["favicon.svg", "favicon.ico", "img/icons/apple-touch-icon.png"],
       strategies: "injectManifest",
       manifest: {
         name: "Personal Finance",
         short_name: "Personal Finance",
-        theme_color: "#eaefea",
+        theme_color: "#EFF0EC",
         start_url: "/",
         display: "standalone",
-        background_color: "#eaefea",
+        background_color: "#EFF0EC",
         icons: [
           {
             src: "/img/icons/android-chrome-192x192.png",

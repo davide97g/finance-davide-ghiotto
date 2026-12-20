@@ -1,26 +1,41 @@
 import { useRegisterSW } from "virtual:pwa-register/react";
 import React, { Suspense, useEffect, useRef } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
+import Shell from "./app/Shell";
 import ProgressBar from "./components/ProgressBar";
 import SplashScreen from "./components/SplashScreen";
 import { useUserStore } from "./stores/user";
 
-const Home = React.lazy(() => import("./pages/Home"));
 const Login = React.lazy(() => import("./pages/Login"));
-const Profile = React.lazy(() => import("./pages/Profile"));
-const Family = React.lazy(() => import("./pages/Family"));
-const Groceries = React.lazy(() => import("./pages/Groceries"));
-const Todo = React.lazy(() => import("./pages/Todo"));
-const MonthStats = React.lazy(() => import("./pages/MonthStats"));
-const YearStats = React.lazy(() => import("./pages/YearStats"));
-const Trends = React.lazy(() => import("./pages/Trends"));
 const Bank = React.lazy(() => import("./pages/Bank"));
+const HomeScreen = React.lazy(() => import("./features/home/HomeScreen"));
+const ActivityScreen = React.lazy(
+	() => import("./features/activity/ActivityScreen"),
+);
+const StatsScreen = React.lazy(() => import("./features/stats/StatsScreen"));
+const ListsScreen = React.lazy(() => import("./features/lists/ListsScreen"));
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
 	const isLoggedIn = useUserStore((s) => s.isLoggedIn);
+	const isAdmin = useUserStore((s) => s.isAdmin);
 	if (isLoggedIn === undefined) return null;
 	if (!isLoggedIn) return <Navigate to="/login" replace />;
+	// The ledger is family-only; other accounts get the placeholder.
+	if (!isAdmin) return <PublicPlaceholder />;
 	return <>{children}</>;
+}
+
+function PublicPlaceholder() {
+	return (
+		<div className="grid min-h-[100dvh] place-items-center bg-canvas px-8 text-center">
+			<div className="max-w-xs rounded-card bg-surface p-6">
+				<p className="text-[17px] font-semibold text-ink">Coming soon</p>
+				<p className="mt-1 text-[14px] text-ink-2">
+					Public areas are still under construction. Check back soon.
+				</p>
+			</div>
+		</div>
+	);
 }
 
 const UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
@@ -72,90 +87,42 @@ export default function App() {
 		<>
 			<SplashScreen />
 			<ProgressBar />
-			<div id="router-view" className="h-screen overflow-auto">
-				<Suspense fallback={null}>
-					<Routes>
-						<Route
-							path="/"
-							element={
-								<ProtectedRoute>
-									<Home />
-								</ProtectedRoute>
-							}
-						/>
-						<Route path="/login" element={<Login />} />
-						<Route
-							path="/profile"
-							element={
-								<ProtectedRoute>
-									<Profile />
-								</ProtectedRoute>
-							}
-						/>
-						<Route
-							path="/family"
-							element={
-								<ProtectedRoute>
-									<Family />
-								</ProtectedRoute>
-							}
-						/>
-						<Route
-							path="/stats/month"
-							element={
-								<ProtectedRoute>
-									<MonthStats />
-								</ProtectedRoute>
-							}
-						/>
-						<Route
-							path="/stats/year"
-							element={
-								<ProtectedRoute>
-									<YearStats />
-								</ProtectedRoute>
-							}
-						/>
-						<Route
-							path="/stats/trends"
-							element={
-								<ProtectedRoute>
-									<Trends />
-								</ProtectedRoute>
-							}
-						/>
-						<Route
-							path="/groceries"
-							element={
-								<ProtectedRoute>
-									<Groceries />
-								</ProtectedRoute>
-							}
-						/>
+			<Suspense fallback={null}>
+				<Routes>
+					<Route path="/login" element={<Login />} />
+					<Route
+						element={
+							<ProtectedRoute>
+								<Shell />
+							</ProtectedRoute>
+						}
+					>
+						<Route path="/" element={<HomeScreen />} />
+						<Route path="/activity" element={<ActivityScreen />} />
+						<Route path="/stats" element={<StatsScreen />} />
+						<Route path="/lists" element={<ListsScreen />} />
 						{/* /bank/callback is where the bank sends the person back after consent. */}
-						{["/bank", "/bank/callback"].map((path) => (
-							<Route
-								key={path}
-								path={path}
-								element={
-									<ProtectedRoute>
-										<Bank />
-									</ProtectedRoute>
-								}
-							/>
-						))}
-						<Route
-							path="/todo"
-							element={
-								<ProtectedRoute>
-									<Todo />
-								</ProtectedRoute>
-							}
-						/>
-						<Route path="*" element={<Navigate to="/" replace />} />
-					</Routes>
-				</Suspense>
-			</div>
+						<Route path="/bank" element={<Bank />} />
+						<Route path="/bank/callback" element={<Bank />} />
+					</Route>
+					{/* Old addresses, kept for bookmarks and the installed PWA. */}
+					<Route path="/family" element={<Navigate to="/activity" replace />} />
+					<Route path="/stats/*" element={<Navigate to="/stats" replace />} />
+					<Route
+						path="/groceries"
+						element={<Navigate to="/lists?list=groceries" replace />}
+					/>
+					<Route
+						path="/todo"
+						element={<Navigate to="/lists?list=todo" replace />}
+					/>
+					<Route
+						path="/profile"
+						element={<Navigate to="/?profile=1" replace />}
+					/>
+					<Route path="*" element={<Navigate to="/" replace />} />
+				</Routes>
+			</Suspense>
 		</>
 	);
 }
