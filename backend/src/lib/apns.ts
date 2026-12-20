@@ -21,9 +21,14 @@ const HOSTS: Record<ApnsEnvironment, string> = {
 
 const readKey = (): string | null => {
 	if (process.env.APNS_KEY) return process.env.APNS_KEY.replace(/\\n/g, "\n");
-	if (process.env.APNS_KEY_FILE)
+	if (!process.env.APNS_KEY_FILE) return null;
+	try {
 		return readFileSync(process.env.APNS_KEY_FILE, "utf8");
-	return null;
+	} catch (error) {
+		// A missing mounted file must not take the API down: push just stays off.
+		console.warn(`push: can't read APNS_KEY_FILE: ${error}`);
+		return null;
+	}
 };
 
 const pem = readKey();
