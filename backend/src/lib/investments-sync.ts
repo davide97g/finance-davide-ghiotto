@@ -60,6 +60,8 @@ export const refreshHolding = async (h: HoldingRow): Promise<boolean> => {
 			priceEur: priceEur.toFixed(6),
 			previousEur: previousEur === null ? null : previousEur.toFixed(6),
 			priceAt: quote.at,
+			// When we last asked, not the quote's time (Friday's all weekend).
+			updatedAt: new Date(),
 		})
 		.where(eq(holdings.id, h.id));
 	return true;
@@ -117,7 +119,8 @@ export const refreshAll = (): Promise<number> => {
 export const isStale = (rows: HoldingRow[]) =>
 	rows.some(
 		(h) =>
-			h.symbol && (!h.priceAt || Date.now() - h.priceAt.getTime() > STALE_MS),
+			h.symbol &&
+			(!h.priceAt || Date.now() - h.updatedAt.getTime() > STALE_MS),
 	);
 
 export const startInvestmentScheduler = () => {
