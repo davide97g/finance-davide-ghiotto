@@ -46,6 +46,7 @@ xcodebuild -exportArchive -archivePath build/Finance.xcarchive -exportOptionsPli
 - Targets: `Finance` (app + App Intents for Siri/Shortcuts), `FinanceWidgets` (WidgetKit; compiles `Core/Models.swift`, `Core/Persistence.swift`, `Design/Theme.swift`), `FinanceTests`. App and widget share `group.it.davideghiotto.finance`, where the snapshot lives. Deep links: `finance://add[?type=income]`.
 - Budgets live in `settings/budgets` (`{ limits: { <categoryId>|total: number } }`); groceries/todo use the checklist routes; both go through the outbox.
 - Category names carry emoji (`travel ✈️`): `Category.emoji` is the avatar, `Category.title` the label.
+- Categories, tags and recurring templates are managed from Profile (`Features/ManageView.swift`, `Core/Manage.swift`). They write straight to the API, not through the outbox: offline the edit is refused. Resuming a paused template moves `lastPeriod` to now (`resumePeriod`, same rule on the web), because the server back-fills every month after it. Screenshots: `-initialTab profile -manage categories|tags|recurring [-manageEdit 1]`.
 
 ## Tech Stack
 

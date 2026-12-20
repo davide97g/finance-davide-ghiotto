@@ -65,6 +65,7 @@ final class AppStore {
     private var networkUp = true
     /// DEBUG `-demo` launch: sample data, no network.
     private var demo = false
+    var isDemo: Bool { demo }
 
     init() {
         monitor.pathUpdateHandler = { [weak self] path in
@@ -217,7 +218,7 @@ final class AppStore {
                  byYear: byYear, outbox: outbox, groceries: groceries, todos: todos, budgets: budgets)
     }
 
-    private func schedulePersist() {
+    func schedulePersist() {
         guard !demo, user != nil else { return }
         persistTask?.cancel()
         persistTask = Task {
