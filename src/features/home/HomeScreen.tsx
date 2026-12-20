@@ -41,6 +41,7 @@ import {
 	TransactionRow,
 } from "../../ui/kit";
 import MonthSwitcher from "../../ui/MonthSwitcher";
+import { UserAvatar } from "../../ui/UserAvatar";
 import BankCard from "../bank/BankCard";
 import BudgetsCard from "../budgets/BudgetsCard";
 import NetWorthCard from "../networth/NetWorthSheet";
@@ -113,14 +114,6 @@ function Header() {
 	const navigate = useNavigate();
 	const user = useUserStore((s) => s.user);
 	const source = user?.displayName || user?.email || "";
-	const initials =
-		source
-			.split(" ")
-			.filter(Boolean)
-			.slice(0, 2)
-			.map((p) => p[0])
-			.join("")
-			.toUpperCase() || "·";
 	const firstName = source.split(" ")[0]?.split("@")[0] || "Welcome";
 
 	return (
@@ -133,9 +126,9 @@ function Header() {
 					haptic(6);
 					ui.openProfile();
 				}}
-				className="pressable grid h-[46px] w-[46px] shrink-0 place-items-center rounded-full bg-lime text-[16px] font-bold text-on-lime"
+				className="pressable shrink-0 rounded-full"
 			>
-				{initials}
+				<UserAvatar user={user} size={46} />
 			</button>
 			<div className="min-w-0 flex-1">
 				<p className="text-[13px] font-medium leading-tight text-ink-2">

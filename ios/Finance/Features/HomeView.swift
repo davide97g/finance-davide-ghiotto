@@ -48,11 +48,7 @@ struct HomeView: View {
     private var header: some View {
         HStack(spacing: 12) {
             Button { Haptics.tap(); router.showProfile = true } label: {
-                Text(store.user?.initials ?? "·")
-                    .font(.app(16, .bold))
-                    .foregroundStyle(Theme.onLime)
-                    .frame(width: 46, height: 46)
-                    .background(Theme.lime, in: Circle())
+                UserAvatar(user: store.user, size: 46)
             }
             .accessibilityLabel("Profile")
             VStack(alignment: .leading, spacing: 1) {

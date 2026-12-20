@@ -119,8 +119,7 @@ export const refreshAll = (): Promise<number> => {
 export const isStale = (rows: HoldingRow[]) =>
 	rows.some(
 		(h) =>
-			h.symbol &&
-			(!h.priceAt || Date.now() - h.updatedAt.getTime() > STALE_MS),
+			h.symbol && (!h.priceAt || Date.now() - h.updatedAt.getTime() > STALE_MS),
 	);
 
 export const startInvestmentScheduler = () => {

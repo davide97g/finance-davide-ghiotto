@@ -1,8 +1,10 @@
 import {
+	Camera,
 	ChevronRight,
 	CircleCheck,
 	Contrast,
 	Hash,
+	Image as ImageIcon,
 	Info,
 	Landmark,
 	LoaderCircle,
@@ -12,14 +14,17 @@ import {
 	Repeat,
 	Tag as TagIcon,
 	Target,
+	Trash2,
 	TrendingUp,
 	WifiOff,
 	X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import packageJson from "../../../package.json";
 import { Auth } from "../../api/auth";
+import { ApiError } from "../../api/http";
+import { preparePhoto, removePhoto, uploadPhoto } from "../../api/profile";
 import { type Appearance, useTheme } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { useCategoryStore } from "../../stores/category";
@@ -31,6 +36,7 @@ import { ui, useUi } from "../../stores/ui";
 import { useUserStore } from "../../stores/user";
 import { RoundIcon } from "../../ui/kit";
 import { Sheet } from "../../ui/Sheet";
+import { UserAvatar } from "../../ui/UserAvatar";
 import { useBankStatus } from "../bank/store";
 import { CategoriesView, RecurringView, TagsView } from "./Manage";
 
@@ -119,10 +125,7 @@ function Root({ onOpen }: { onOpen: (screen: Screen) => void }) {
 			</div>
 
 			<div className="flex items-center gap-4 rounded-card bg-surface p-5">
-				<Avatar
-					photo={user?.photoURL ?? null}
-					name={user?.displayName ?? user?.email ?? ""}
-				/>
+				<PhotoPicker />
 				<div className="min-w-0">
 					<p className="truncate text-[20px] font-semibold text-ink">
 						{user?.displayName ?? "—"}
@@ -175,7 +178,7 @@ function Root({ onOpen }: { onOpen: (screen: Screen) => void }) {
 				/>
 				<Divider />
 				<Row icon={Contrast} minHeight={56}>
-					<span className="flex-1">Appearance</span>
+					<span className="flex-1">Theme</span>
 					<SystemSegmented value={appearance} onChange={setAppearance} />
 				</Row>
 			</Group>
@@ -250,30 +253,120 @@ function Root({ onOpen }: { onOpen: (screen: Screen) => void }) {
 	);
 }
 
-function Avatar({ photo, name }: { photo: string | null; name: string }) {
-	const [failed, setFailed] = useState(false);
-	const initials =
-		name
-			.split(" ")
-			.filter(Boolean)
-			.slice(0, 2)
-			.map((p) => p[0])
-			.join("")
-			.toUpperCase() || "·";
-	if (photo && !failed)
-		return (
-			<img
-				src={photo}
-				alt=""
-				referrerPolicy="no-referrer"
-				onError={() => setFailed(true)}
-				className="h-[68px] w-[68px] shrink-0 rounded-full object-cover"
-			/>
-		);
+/**
+ * The avatar, tappable: pick a photo (cropped square and shrunk on this
+ * device) or remove the current one. Same photo on iOS.
+ */
+function PhotoPicker() {
+	const user = useUserStore((s) => s.user);
+	const isOnline = useSyncStore((s) => s.isOnline);
+	const input = useRef<HTMLInputElement>(null);
+	const [menu, setMenu] = useState(false);
+	const [busy, setBusy] = useState(false);
+	const hasPhoto = !!user?.photoURL;
+
+	const run = async (work: () => Promise<unknown>, done: string) => {
+		if (!isOnline) {
+			toast.info("Offline. Connect to change your photo.");
+			return;
+		}
+		setBusy(true);
+		try {
+			await work();
+			toast.success(done);
+		} catch (error) {
+			toast.error(
+				error instanceof Error && !(error instanceof ApiError)
+					? error.message
+					: "Couldn't update the photo. Try again.",
+			);
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const choose = () => {
+		setMenu(false);
+		input.current?.click();
+	};
+
 	return (
-		<span className="grid h-[68px] w-[68px] shrink-0 place-items-center rounded-full bg-lime text-[22px] font-bold text-on-lime">
-			{initials}
-		</span>
+		<div className="relative shrink-0">
+			<button
+				type="button"
+				aria-label={hasPhoto ? "Change or remove photo" : "Add a photo"}
+				title={hasPhoto ? "Change or remove photo" : "Add a photo"}
+				disabled={busy}
+				onClick={() => {
+					haptic(6);
+					if (hasPhoto) setMenu((open) => !open);
+					else choose();
+				}}
+				className="pressable relative block rounded-full"
+			>
+				<UserAvatar
+					user={user}
+					size={68}
+					className={cn(busy && "opacity-40")}
+				/>
+				{busy && (
+					<LoaderCircle
+						size={24}
+						className="absolute inset-0 m-auto animate-spin text-ink"
+					/>
+				)}
+				<span className="absolute -bottom-0.5 -right-0.5 grid h-[26px] w-[26px] place-items-center rounded-full border-[3px] border-surface bg-ink text-canvas">
+					<Camera size={13} strokeWidth={2.4} />
+				</span>
+			</button>
+			<input
+				ref={input}
+				type="file"
+				accept="image/*"
+				className="hidden"
+				onChange={(event) => {
+					const file = event.target.files?.[0];
+					event.target.value = "";
+					if (file)
+						void run(
+							async () => uploadPhoto(await preparePhoto(file)),
+							"Photo updated",
+						);
+				}}
+			/>
+			{menu && (
+				<>
+					<button
+						type="button"
+						aria-label="Close menu"
+						className="fixed inset-0 z-10 cursor-default"
+						onClick={() => setMenu(false)}
+					/>
+					<div className="absolute left-0 top-[76px] z-20 w-[200px] overflow-hidden rounded-[18px] bg-chip shadow-lg animate-fade-in">
+						<button
+							type="button"
+							onClick={choose}
+							className="flex w-full items-center gap-3 px-4 py-3 text-left text-[15px] font-medium text-ink hover:bg-line/40"
+						>
+							<ImageIcon size={17} className="text-ink-2" />
+							Choose new photo
+						</button>
+						<div className="mx-4 h-px bg-line" />
+						<button
+							type="button"
+							onClick={() => {
+								setMenu(false);
+								void run(removePhoto, "Photo removed");
+							}}
+							className="flex w-full items-center gap-3 px-4 py-3 text-left text-[15px] font-medium text-expense hover:bg-line/40"
+						>
+							<Trash2 size={17} />
+							Remove photo
+						</button>
+					</div>
+				</>
+			)}
+		</div>
 	);
 }
 

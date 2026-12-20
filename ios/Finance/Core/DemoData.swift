@@ -18,7 +18,7 @@ extension AppStore {
     ]
 
     func loadDemo() {
-        user = AppUser(uid: "demo", email: "davide@example.com", displayName: "Davide Ghiotto", photoURL: nil, isAdmin: true)
+        user = AppUser(uid: "demo", email: "davide@example.com", displayName: "Davide Ghiotto", photoURL: ProfilePhoto.demoSample(), isAdmin: true)
         categories = [
             Category(id: "c1", name: "groceries 🛒", type: .expense, color: "#3f8600"),
             Category(id: "c2", name: "restaurants 🍣", type: .expense, color: "#d4380d"),
