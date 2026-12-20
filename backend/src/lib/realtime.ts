@@ -15,7 +15,8 @@ export type ChangedCollection =
 	| "groceries"
 	| "todo"
 	| "settings"
-	| "bank";
+	| "bank"
+	| "investments";
 
 export interface ChangeEvent {
 	collection: ChangedCollection;

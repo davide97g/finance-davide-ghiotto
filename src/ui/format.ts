@@ -33,6 +33,26 @@ export const Money = {
 	percent(value: number) {
 		return `${Math.round(value * 100)}%`;
 	},
+	/** "+2,35%" from a fraction; `digits` decimals. */
+	signedPercent(value: number, digits = 2) {
+		const f = new Intl.NumberFormat("de-DE", {
+			minimumFractionDigits: digits,
+			maximumFractionDigits: digits,
+		});
+		const text = f.format(Math.abs(value * 100));
+		const zero = Number(text.replace(/\./g, "").replace(",", ".")) === 0;
+		return `${zero ? "" : value < 0 ? "−" : "+"}${text}%`;
+	},
+	/** "€313k", "€1,2M", "€850": for chart axes and projections. */
+	short(value: number) {
+		const prefix = value < 0 ? "−" : "";
+		const abs = Math.abs(value);
+		const one = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
+		if (abs >= 1_000_000) return `${prefix}€${one.format(abs / 1_000_000)}M`;
+		if (abs >= 10_000) return `${prefix}€${whole.format(abs / 1000)}k`;
+		if (abs >= 1000) return `${prefix}€${one.format(abs / 1000)}k`;
+		return `${prefix}€${whole.format(abs)}`;
+	},
 };
 
 export const MONTHS = [

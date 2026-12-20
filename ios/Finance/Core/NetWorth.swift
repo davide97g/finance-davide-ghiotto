@@ -10,8 +10,13 @@ struct NetWorthPoint: Codable, Hashable, Identifiable {
     let value: Double
     /// Walked back from a later balance rather than read from a snapshot.
     let estimated: Bool
+    /// Bank balances (else the ledger's savings). Older caches have none: `value` was all cash.
+    var cash: Double? = nil
+    /// Holdings at the month end; nil before investments were tracked.
+    var investments: Double? = nil
 
     var id: String { month }
+    var cashValue: Double { cash ?? (value - (investments ?? 0)) }
     var key: MonthKey {
         let parts = month.split(separator: "-").compactMap { Int($0) }
         return MonthKey(year: parts.first ?? 2000, month: parts.count > 1 ? parts[1] : 1)
@@ -28,8 +33,15 @@ struct NetWorthSeries: Codable, Hashable {
     /// Ledger: its first month. Bank: the first month the movement history fully covers.
     let since: String?
     let points: [NetWorthPoint]
+    /// Today's cash and investments; `current` is their sum.
+    var cash: Double? = nil
+    var investments: Double? = nil
+    /// "YYYY-MM": the first month with an investments value.
+    var investmentsSince: String? = nil
 
     var hasEstimates: Bool { points.contains(where: \.estimated) }
+    var hasInvestments: Bool { (investments ?? 0) > 0 || points.contains { ($0.investments ?? 0) > 0 } }
+    var cashNow: Double { cash ?? (current - (investments ?? 0)) }
 }
 
 /// Shared by the household through `settings/goal`.
@@ -64,8 +76,20 @@ struct GoalProgress: Equatable {
         // The last point is the month in progress: leave it out when there is enough history.
         let complete = points.count >= 3 ? Array(points.dropLast()) : points
         let window = Array(complete.suffix(7))
-        guard window.count >= 2, let first = window.first, let last = window.last else { return nil }
-        return (last.value - first.value) / Double(window.count - 1)
+        guard window.count >= 2 else { return nil }
+        return change(window) / Double(window.count - 1)
+    }
+
+    /// How much the total grew across the points, month by month: cash
+    /// always, investments only between two months that both have them, so
+    /// starting to track a portfolio does not read as a month of saving.
+    static func change(_ points: [NetWorthPoint]) -> Double {
+        zip(points, points.dropFirst()).reduce(0) { sum, pair in
+            let (a, b) = pair
+            var delta = b.cashValue - a.cashValue
+            if let from = a.investments, let to = b.investments { delta += to - from }
+            return sum + delta
+        }
     }
 
     static func make(goal: SavingsGoal, current: Double, points: [NetWorthPoint], today: Date = .now) -> GoalProgress {
@@ -227,24 +251,34 @@ final class NetWorthStore {
     }
 
     #if DEBUG
-    /// 24 months ending at the demo bank total; the last three read from snapshots.
+    /// 24 months ending at the demo bank total; the last three read from
+    /// snapshots. Investments (the demo holdings) tracked for the last four.
     func loadDemo() {
         var rng = SeededGenerator(seed: 11)
-        let current = BankStore.shared.status?.euroBalance ?? 24_646.47
+        let cash = BankStore.shared.status?.euroBalance ?? 24_646.47
+        let investments = InvestmentsStore.shared
+        if investments.portfolio == nil { investments.loadDemo() }
+        let invested = investments.portfolio?.totals.value ?? 0
+        let growth = [1.0, 0.97, 0.93, 0.9]
         var month = MonthKey.current
-        var value = current
+        var value = cash
         var points: [NetWorthPoint] = []
+        var since: String?
         for back in 0..<24 {
-            points.insert(NetWorthPoint(month: String(format: "%04d-%02d", month.year, month.month),
-                                        value: (value * 100).rounded() / 100, estimated: back > 3), at: 0)
+            let key = String(format: "%04d-%02d", month.year, month.month)
+            let held: Double? = invested > 0 && back < growth.count ? (invested * growth[back] * 100).rounded() / 100 : nil
+            if held != nil { since = key }
+            let c = (value * 100).rounded() / 100
+            points.insert(NetWorthPoint(month: key, value: c + (held ?? 0), estimated: back > 3, cash: c, investments: held), at: 0)
             value -= 780 + Double.random(in: -650...700, using: &rng)
             if back == 7 { value += 2_400 }   // a summer holiday dip, walking back
             month = month.previous
         }
-        series = NetWorthSeries(source: .bank, asOf: DateFormatting.iso(.now), current: current, accounts: 3,
-                                since: points[points.count - 4].month, points: points)
-        let year = MonthKey.current.year + 1
-        goal = SavingsGoal(amount: 40_000, date: "\(year)-12-31", label: "House deposit")
+        series = NetWorthSeries(source: .bank, asOf: DateFormatting.iso(.now), current: cash + invested, accounts: 3,
+                                since: points[points.count - 4].month, points: points,
+                                cash: cash, investments: invested > 0 ? invested : nil, investmentsSince: since)
+        let year = MonthKey.current.year + 2
+        goal = SavingsGoal(amount: 100_000, date: "\(year)-12-31", label: "House deposit")
     }
     #endif
 }

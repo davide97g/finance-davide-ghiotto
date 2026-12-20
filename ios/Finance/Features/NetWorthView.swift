@@ -6,12 +6,23 @@ import SwiftUI
 /// Home: net worth today, a sparkline and the goal's progress. Hidden until
 /// there is at least one point (no bank, no ledger: nothing to show).
 struct NetWorthCard: View {
+    @Environment(Router.self) private var router
     @State private var netWorth = NetWorthStore.shared
+    @State private var investments = InvestmentsStore.shared
 
     var body: some View {
         if let series = netWorth.series, !series.points.isEmpty {
-            Button { Haptics.tap(); netWorth.isPresented = true } label: { content(series) }
-                .buttonStyle(.pressable)
+            VStack(alignment: .leading, spacing: 0) {
+                Button { Haptics.tap(); netWorth.isPresented = true } label: { content(series) }
+                    .buttonStyle(.pressable)
+                    .accessibilityElement(children: .combine)
+                if series.hasInvestments || investments.hasHoldings {
+                    Divider().overlay(Theme.line).padding(.vertical, 12)
+                    Button { Haptics.tap(); router.showInvestments = true } label: { investmentsRow(series) }
+                        .buttonStyle(.pressable)
+                }
+            }
+            .card(padding: 16)
         }
     }
 
@@ -34,6 +45,9 @@ struct NetWorthCard: View {
                     .frame(width: 92, height: 36)
                 Image(systemName: "chevron.right").font(.app(13, .semibold)).foregroundStyle(Theme.ink3)
             }
+            if series.hasInvestments {
+                SplitLine(cash: series.cashNow, investments: series.investments ?? 0)
+            }
             if let goal = netWorth.goal, let progress = netWorth.progress {
                 VStack(alignment: .leading, spacing: 7) {
                     GoalBar(fraction: progress.fraction).frame(height: 8)
@@ -47,8 +61,59 @@ struct NetWorthCard: View {
                 }
             }
         }
-        .card(padding: 16)
+        .contentShape(Rectangle())
+    }
+
+    private func investmentsRow(_ series: NetWorthSeries) -> some View {
+        let totals = investments.portfolio?.totals
+        let value = totals?.value ?? series.investments ?? 0
+        return HStack(spacing: 14) {
+            Image(systemName: "chart.bar.xaxis.ascending")
+                .font(.app(14, .bold))
+                .foregroundStyle(Theme.violet)
+                .frame(width: 34, height: 34)
+                .background(Theme.violetSoft, in: Circle())
+            Text("Investments").font(.app(15, .semibold)).foregroundStyle(Theme.ink)
+            Spacer(minLength: 6)
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(Money.format(value)).font(.display(15, .semibold)).foregroundStyle(Theme.ink)
+                if let totals, totals.day != 0 {
+                    Text("\(Money.format(totals.day, sign: true)) today")
+                        .font(.app(12, .medium))
+                        .foregroundStyle(totals.day >= 0 ? Theme.income : Theme.expense)
+                }
+            }
+            Image(systemName: "chevron.right").font(.app(13, .semibold)).foregroundStyle(Theme.ink3)
+        }
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens your investments")
+    }
+}
+
+/// "Cash € x · Investments € y", with the colours the Net worth chart uses.
+struct SplitLine: View {
+    let cash: Double
+    let investments: Double
+
+    var body: some View {
+        HStack(spacing: 12) {
+            part(Theme.lime.mix(with: Theme.ink, by: 0.1), "Cash", cash)
+            part(Theme.violet, "Investments", investments)
+            Spacer(minLength: 0)
+        }
+        .font(.app(12, .medium))
+        .foregroundStyle(Theme.ink2)
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+    }
+
+    private func part(_ color: Color, _ title: String, _ value: Double) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(title)
+            Text(Money.compact(value)).font(.display(12, .semibold)).foregroundStyle(Theme.ink)
+        }
     }
 }
 
@@ -65,7 +130,9 @@ struct NetWorthHost: ViewModifier {
             // Re-read after pull to refresh, new transactions and bank syncs.
             .task(id: "\(store.isRefreshing)|\(store.allTransactions.count)|\(bank.status?.lastSync?.timeIntervalSince1970 ?? 0)") {
                 guard !store.isRefreshing else { return }
+                async let holdings: Void = InvestmentsStore.shared.loadPortfolio()
                 await netWorth.load()
+                _ = await holdings
             }
             .sheet(isPresented: $netWorth.isPresented) {
                 NavigationStack { NetWorthView() }
@@ -162,6 +229,7 @@ enum GoalCopy {
 struct NetWorthView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var netWorth = NetWorthStore.shared
+    @State private var investments = InvestmentsStore.shared
     @State private var range = 12
     @State private var selected: Date?
     @State private var editing = false
@@ -174,6 +242,7 @@ struct NetWorthView: View {
                     let points = Array(series.points.suffix(range))
                     header(series, points: points)
                     chart(series, points: points)
+                    investmentsLink(series)
                     goalCard(series).id("goal")
                 } else if netWorth.isLoading {
                     ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
@@ -201,7 +270,11 @@ struct NetWorthView: View {
             }
         }
         .refreshable { await netWorth.load() }
-        .task { await netWorth.load() }
+        .task {
+            async let holdings: Void = investments.loadPortfolio()
+            await netWorth.load()
+            _ = await holdings
+        }
         .sheet(isPresented: $editing) {
             NavigationStack { GoalEditor(goal: netWorth.goal) }
                 .presentationDetents([.large])
@@ -214,13 +287,21 @@ struct NetWorthView: View {
     private func header(_ series: NetWorthSeries, points: [NetWorthPoint]) -> some View {
         let shown = selected.flatMap { date in points.first { MonthKey(date: date) == $0.key } }
         let value = shown?.value ?? series.current
-        let change = (points.last?.value ?? 0) - (points.first?.value ?? 0)
+        // Investments appearing for the first time are not growth.
+        let change = GoalProgress.change(points)
         return VStack(alignment: .leading, spacing: 8) {
             Text(shown.map { "End of \($0.key.title)\($0.estimated ? " · estimated" : "")" } ?? sourceLine(series))
                 .font(.app(13, .medium)).foregroundStyle(Theme.ink2)
                 .lineLimit(2)
             AmountView(value: value, size: 40)
                 .animation(.snappy, value: value)
+            if series.hasInvestments {
+                if let shown {
+                    SplitLine(cash: shown.cashValue, investments: shown.investments ?? 0)
+                } else {
+                    SplitLine(cash: series.cashNow, investments: series.investments ?? 0)
+                }
+            }
             if points.count > 1 {
                 HStack(spacing: 6) {
                     Image(systemName: change >= 0 ? "arrow.up.right" : "arrow.down.right").font(.app(11, .bold))
@@ -240,7 +321,8 @@ struct NetWorthView: View {
     private func sourceLine(_ series: NetWorthSeries) -> String {
         switch series.source {
         case .bank:
-            return "Across \(series.accounts) linked account\(series.accounts == 1 ? "" : "s"), today"
+            let investing = series.hasInvestments ? " and your investments" : ""
+            return "Across \(series.accounts) linked account\(series.accounts == 1 ? "" : "s")\(investing), today"
         case .ledger:
             let since = series.since.map { NetWorthPoint(month: $0, value: 0, estimated: false).key.title } ?? "the start"
             return "Savings logged since \(since) · no bank linked"
@@ -260,7 +342,9 @@ struct NetWorthView: View {
         let segments = zip(points.indices, zip(points, points.dropFirst())).map { Segment(id: $0, from: $1.0, to: $1.1) }
         let selectedPoint = selected.flatMap { date in points.first { MonthKey(date: date) == $0.key } }
         let goal = netWorth.goal?.amount
+        let split = series.hasInvestments && points.contains { $0.investments != nil }
         var values = points.map(\.value)
+        if split { values += points.map(\.cashValue) }
         // Show the goal line when it's within reach of the chart; otherwise it flattens the trend.
         let high = values.max() ?? 0
         let showGoal = goal.map { $0 <= high * 2 + 1 } ?? false
@@ -275,10 +359,18 @@ struct NetWorthView: View {
             }
             Chart {
                 ForEach(points) { p in
-                    AreaMark(x: .value("Month", p.date), yStart: .value("Base", domain.lowerBound), yEnd: .value("Value", p.value))
-                        .foregroundStyle(LinearGradient(colors: [Theme.lime.opacity(0.6), Theme.lime.opacity(0.03)],
-                                                        startPoint: .top, endPoint: .bottom))
+                    AreaMark(x: .value("Month", p.date), yStart: .value("Base", domain.lowerBound),
+                             yEnd: .value("Cash", split ? p.cashValue : p.value))
+                        .foregroundStyle(by: .value("Part", "Cash"))
                         .interpolationMethod(.monotone)
+                }
+                if split {
+                    // Stacked on the cash; zero height before investments were tracked.
+                    ForEach(points) { p in
+                        AreaMark(x: .value("Month", p.date), yStart: .value("Cash", p.cashValue), yEnd: .value("Value", p.value))
+                            .foregroundStyle(by: .value("Part", "Investments"))
+                            .interpolationMethod(.monotone)
+                    }
                 }
                 ForEach(segments) { s in
                     ForEach([s.from, s.to]) { p in
@@ -307,6 +399,12 @@ struct NetWorthView: View {
             }
             .chartXSelection(value: $selected)
             .chartYScale(domain: domain)
+            .chartForegroundStyleScale([
+                "Cash": AnyShapeStyle(LinearGradient(colors: [Theme.lime.opacity(0.6), Theme.lime.opacity(0.03)],
+                                                     startPoint: .top, endPoint: .bottom)),
+                "Investments": AnyShapeStyle(Theme.violet.opacity(0.32)),
+            ])
+            .chartLegend(.hidden)
             .chartXAxis {
                 AxisMarks(values: .stride(by: .month, count: range > 12 ? 4 : 2)) { value in
                     AxisValueLabel {
@@ -329,11 +427,24 @@ struct NetWorthView: View {
             .frame(height: 220)
             .onChange(of: selected) { _, value in if value != nil { Haptics.select() } }
 
-            if series.hasEstimates || series.source == .ledger {
-                HStack(spacing: 16) {
-                    legend(dashed: false, series.source == .bank ? "Bank balances" : "Logged savings")
+            if split || series.hasEstimates || series.source == .ledger {
+                HStack(spacing: 14) {
+                    if split {
+                        swatch(Theme.lime, "Cash")
+                        swatch(Theme.violet.opacity(0.6), "Investments")
+                    } else {
+                        legend(dashed: false, series.source == .bank ? "Bank balances" : "Logged savings")
+                    }
                     if series.hasEstimates { legend(dashed: true, "Estimated") }
                 }
+            }
+            if split, points.contains(where: { $0.investments == nil }), let since = series.investmentsSince {
+                let month = InvestmentFormat.monthKey(since)
+                Text("Investments tracked from \(month.short) \(month.yearString): earlier months are cash only.")
+                    .font(.app(12)).foregroundStyle(Theme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if series.hasEstimates || series.source == .ledger {
                 Text(series.source == .bank
                      ? "Dashed months are estimated: walked back from today's balance with the bank movements, and with your logged income and expenses before the bank history starts. They turn solid as daily balances are recorded."
                      : "No bank is linked, so this is your logged income minus expenses, added up month by month. Categories left out of budgets are left out here too.")
@@ -366,6 +477,49 @@ struct NetWorthView: View {
         .padding(3)
         .background(Theme.well, in: Capsule())
         .opacity(available <= 12 ? 0 : 1)
+    }
+
+    private func swatch(_ color: Color, _ title: String) -> some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 3).fill(color).frame(width: 14, height: 10)
+            Text(title).font(.app(12, .medium)).foregroundStyle(Theme.ink2)
+        }
+    }
+
+    // MARK: Investments
+
+    private func investmentsLink(_ series: NetWorthSeries) -> some View {
+        let totals = investments.portfolio?.totals
+        let has = investments.hasHoldings || series.hasInvestments
+        return NavigationLink {
+            InvestmentsView(closable: false)
+        } label: {
+            HStack(spacing: 14) {
+                RoundIcon(symbol: "chart.bar.xaxis.ascending", size: 44, fill: Theme.violetSoft, tint: Theme.violet)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Investments").font(.app(16, .semibold)).foregroundStyle(Theme.ink)
+                    if has, let totals {
+                        HStack(spacing: 5) {
+                            Text(Money.format(totals.value)).foregroundStyle(Theme.ink2)
+                            if totals.day != 0 {
+                                Text("\(Money.format(totals.day, sign: true)) today")
+                                    .foregroundStyle(totals.day >= 0 ? Theme.income : Theme.expense)
+                            }
+                        }
+                        .font(.app(13, .medium))
+                        .lineLimit(1)
+                    } else if has, let value = series.investments {
+                        Text(Money.format(value)).font(.app(13, .medium)).foregroundStyle(Theme.ink2)
+                    } else {
+                        Text("Track ETFs and funds, with a projection").font(.app(13)).foregroundStyle(Theme.ink2)
+                    }
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.app(13, .semibold)).foregroundStyle(Theme.ink3)
+            }
+            .card(padding: 16)
+        }
+        .buttonStyle(.pressable)
     }
 
     private func legend(dashed: Bool, _ title: String) -> some View {

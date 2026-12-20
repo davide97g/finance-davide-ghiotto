@@ -1,6 +1,8 @@
 /**
  * `GET /api/networth?months=12`: net worth at the end of each month (the
- * current month: today). Works without bank feeds too, from the ledger; see
+ * current month: today): cash (bank balances, else the ledger) plus the
+ * investments typed in on the Investments screen, each point split into
+ * `cash` and `investments`. Works without bank feeds too, from the ledger; see
  * `lib/networth.ts` for what is actual and what is estimated.
  *
  * The savings goal is a plain setting (`GET/PUT /api/settings/goal`,
@@ -14,10 +16,17 @@ import {
 	bankAccounts,
 	bankTransactions,
 	categories,
+	holdings,
 	transactions,
 } from "../db/schema";
 import { recordBalanceSnapshots } from "../lib/balance-snapshots";
 import { isConfigured } from "../lib/enablebanking";
+import { valuate } from "../lib/investments";
+import {
+	monthEndInvestments,
+	positionOf,
+	todayIso,
+} from "../lib/investments-sync";
 import {
 	bankSeries,
 	firstFullMonth,
@@ -69,6 +78,61 @@ networthRoutes.get("/", async (c) => {
 		Math.max(Number(c.req.query("months") ?? 12) || 12, 2),
 		60,
 	);
+	return c.json(await withInvestments(await cashSeries(count)));
+});
+
+interface CashSeries {
+	source: "bank" | "ledger";
+	asOf: string;
+	current: number;
+	accounts: number;
+	since: string | null;
+	points: { month: Period; value: number; estimated: boolean }[];
+}
+
+/**
+ * Adds the holdings to the cash series: `cash` and `investments` per point,
+ * `value` their sum. Investments come from the daily snapshots (the current
+ * month: today's prices); months before the first snapshot have none, so
+ * `investments` is null there rather than a guess.
+ */
+const withInvestments = async (series: CashSeries) => {
+	const rows = await db.select().from(holdings);
+	const live = rows.length
+		? rows.reduce((sum, h) => sum + (valuate(positionOf(h)).value ?? 0), 0)
+		: null;
+	const monthEnds = await monthEndInvestments();
+	const since = [...monthEnds.keys()].sort()[0] ?? null;
+	// No cash history at all (empty ledger): today's investments still count.
+	const base =
+		!series.points.length && live !== null
+			? [{ month: periodOf(todayIso()), value: 0, estimated: false }]
+			: series.points;
+	const last = base.length - 1;
+	const points = base.map((p, i) => {
+		const investments =
+			i === last && live !== null
+				? Math.round(live * 100) / 100
+				: (monthEnds.get(p.month) ?? null);
+		return {
+			...p,
+			cash: p.value,
+			investments,
+			value: Math.round((p.value + (investments ?? 0)) * 100) / 100,
+		};
+	});
+	return {
+		...series,
+		cash: series.current,
+		investments: live === null ? null : Math.round(live * 100) / 100,
+		investmentsSince: since ?? (live !== null ? periodOf(todayIso()) : null),
+		current: points.at(-1)?.value ?? series.current,
+		points,
+	};
+};
+
+/** Bank balances (or the ledger's savings) month by month. */
+export const cashSeries = async (count: number): Promise<CashSeries> => {
 	const now = today();
 	const current: Period = `${now.year}-${pad(now.month)}`;
 	const months = lastMonths(current, count);
@@ -98,14 +162,14 @@ networthRoutes.get("/", async (c) => {
 
 	if (!accounts.length) {
 		const points = ledgerSeries(months, ledgerFlow);
-		return c.json({
+		return {
 			source: "ledger",
 			asOf: `${current}-${pad(now.day)}`,
 			current: points.at(-1)?.value ?? 0,
 			accounts: 0,
 			since: ledgerFrom,
 			points,
-		});
+		};
 	}
 
 	// History starts with the first read after this feature ships, not the next sync.
@@ -202,12 +266,12 @@ networthRoutes.get("/", async (c) => {
 		.sort()
 		.at(-1);
 
-	return c.json({
+	return {
 		source: "bank",
 		asOf: asOf ?? `${current}-${pad(now.day)}`,
 		current: points.at(-1)?.value ?? 0,
 		accounts: accounts.length,
 		since: bankFrom,
 		points,
-	});
-});
+	};
+};

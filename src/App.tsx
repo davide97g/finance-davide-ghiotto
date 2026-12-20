@@ -17,6 +17,9 @@ const ActivityScreen = React.lazy(
 );
 const StatsScreen = React.lazy(() => import("./features/stats/StatsScreen"));
 const ListsScreen = React.lazy(() => import("./features/lists/ListsScreen"));
+const InvestmentsScreen = React.lazy(
+	() => import("./features/investments/InvestmentsScreen"),
+);
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
 	const isLoggedIn = useUserStore((s) => s.isLoggedIn);
@@ -116,6 +119,7 @@ export default function App() {
 						{/* /bank/callback is where the bank sends the person back after consent. */}
 						<Route path="/bank" element={<Bank />} />
 						<Route path="/bank/callback" element={<Bank />} />
+						<Route path="/investments" element={<InvestmentsScreen />} />
 					</Route>
 					{/* Old addresses, kept for bookmarks and the installed PWA. */}
 					<Route path="/family" element={<Navigate to="/activity" replace />} />

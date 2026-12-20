@@ -40,6 +40,11 @@ struct MainView: View {
                 .presentationCornerRadius(34)
                 .presentationSizing(.page)
         }
+        .sheet(isPresented: $router.showInvestments) {
+            NavigationStack { InvestmentsView(closable: true) }
+                .presentationCornerRadius(34)
+                .presentationSizing(.page)
+        }
         .sheet(isPresented: $router.showBudgets) {
             NavigationStack {
                 BudgetsView()
@@ -122,6 +127,7 @@ private struct Sidebar: View {
             Section("More") {
                 Button { router.showBudgets = true } label: { Label("Budgets", systemImage: "gauge.with.dots.needle.33percent") }
                 Button { router.showBank = true } label: { Label("Bank", systemImage: "building.columns") }
+                Button { router.showInvestments = true } label: { Label("Investments", systemImage: "chart.bar.xaxis.ascending") }
                 Button { router.showProfile = true } label: { Label("Profile", systemImage: "person.crop.circle") }
             }
             .foregroundStyle(Theme.ink)

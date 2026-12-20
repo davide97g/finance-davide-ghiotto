@@ -20,7 +20,7 @@ struct HomeView: View {
                         flows(summary)
                         WrappedHomeCard()
                         BankCard()
-                        NetWorthCard()
+                        NetWorthCard().id("networth")
                         BudgetsCard(month: month)
                     } trailing: {
                         spending(month: month, total: summary.expenses).id("spending")
@@ -32,7 +32,7 @@ struct HomeView: View {
             }
             #if DEBUG
             .onAppear {
-                // Simulator screenshots: `-homeAnchor spending|recent`.
+                // Simulator screenshots: `-homeAnchor networth|spending|recent`.
                 if let anchor = UserDefaults.standard.string(forKey: "homeAnchor") { proxy.scrollTo(anchor, anchor: .top) }
             }
             #endif
