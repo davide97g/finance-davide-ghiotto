@@ -54,36 +54,21 @@ export default function SplashScreen() {
 		>
 			<div className="flex flex-col items-center">
 				{/* Logo */}
-				<div
-					className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl"
+				<img
+					src="/favicon.svg"
+					alt=""
+					className="mb-4 h-16 w-16 rounded-[22.5%] shadow-lime"
 					style={{
-						background: "linear-gradient(135deg, #059669, #0d9488)",
 						animation:
 							"splash-scale-in 0.6s cubic-bezier(0.34,1.56,0.64,1) both",
 					}}
-				>
-					<svg
-						width="32"
-						height="32"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="white"
-						strokeWidth="2"
-						strokeLinecap="round"
-						strokeLinejoin="round"
-						aria-label="Logo"
-						role="img"
-					>
-						<path d="M12 2v20M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6" />
-					</svg>
-				</div>
+				/>
 
 				{/* Title */}
 				<h1
-					className="text-[1.5rem] font-bold tracking-tight text-foreground"
+					className="text-[26px] font-semibold tracking-tight text-ink"
 					style={{
 						animation: "splash-fade-up 0.8s 0.3s ease both",
-						fontFamily: "'Montserrat', sans-serif",
 					}}
 				>
 					Personal Finance
@@ -94,7 +79,6 @@ export default function SplashScreen() {
 					className="mt-1.5 text-sm text-muted-foreground"
 					style={{
 						animation: "splash-fade-up 0.8s 0.5s ease both",
-						fontFamily: "'Montserrat', sans-serif",
 					}}
 				>
 					{firstName ? `Welcome, ${firstName}` : "Welcome"}
@@ -106,7 +90,7 @@ export default function SplashScreen() {
 					style={{ animation: "splash-fade-up 0.8s 0.7s ease both" }}
 				>
 					<div
-						className="h-5 w-5 rounded-full border-[2.5px] border-muted-foreground/20 border-t-emerald-600"
+						className="h-5 w-5 rounded-full border-[2.5px] border-ink-3/30 border-t-ink"
 						style={{
 							animation: "splash-spin 0.8s linear infinite",
 						}}

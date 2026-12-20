@@ -16,7 +16,8 @@ struct HomeView: View {
                     header
                     hero(summary: summary, previous: previous, month: month)
                     flows(summary)
-                BudgetsCard(month: month)
+                    BankCard()
+                    BudgetsCard(month: month)
                     spending(month: month, total: summary.expenses).id("spending")
                     recent(transactions).id("recent")
                 }

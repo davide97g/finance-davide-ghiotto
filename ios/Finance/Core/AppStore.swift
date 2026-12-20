@@ -179,6 +179,7 @@ final class AppStore {
         api.logout()
         clearData()
         SnapshotStore.wipe()
+        BankStore.shared.wipe()
         withAnimation(.smooth) { phase = .signedOut }
     }
 
@@ -272,7 +273,9 @@ final class AppStore {
         await flush()
         await refresh()
         startEvents()
+        async let bank: Void = BankStore.shared.changed()
         await syncRecurring()
+        _ = await bank
     }
 
     private func markOnline() {
@@ -397,6 +400,8 @@ final class AppStore {
                 await loadList(.groceries)
             case "todo":
                 await loadList(.todo)
+            case "bank":
+                await BankStore.shared.changed()
             default: break
             }
         }
@@ -609,6 +614,13 @@ final class AppStore {
         } else {
             upsert(saved, replacing: local, animated: false)
         }
+    }
+
+    /// A transaction the server created on our behalf (a bank import): SSE
+    /// skips our own origin, so it goes in here.
+    func adoptExternal(_ transaction: Transaction) {
+        upsert(transaction, replacing: nil)
+        schedulePersist()
     }
 
     private func upsert(_ transaction: Transaction, replacing oldId: String?, animated: Bool = true) {

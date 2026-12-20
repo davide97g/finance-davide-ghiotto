@@ -2,6 +2,8 @@ import SwiftUI
 
 struct ProfileView: View {
     @Environment(AppStore.self) private var store
+    @Environment(BankStore.self) private var bank
+    @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
     @AppStorage(Appearance.key) private var appearance: Appearance = .system
     @State private var confirmLogout = false
@@ -33,6 +35,27 @@ struct ProfileView: View {
                 }
 
                 group {
+                    if bank.availability == .on {
+                        Button {
+                            dismiss()
+                            Task { try? await Task.sleep(for: .milliseconds(350)); router.showBank = true }
+                        } label: {
+                            HStack(spacing: 14) {
+                                icon("building.columns")
+                                Text("Bank accounts")
+                                Spacer()
+                                Text("\(bank.status?.accounts.count ?? 0) linked").foregroundStyle(Theme.ink3)
+                                Image(systemName: "chevron.right").font(.app(13, .semibold)).foregroundStyle(Theme.ink3)
+                            }
+                            .font(.app(16, .medium))
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 56)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        divider
+                    }
                     NavigationLink { BudgetsView() } label: {
                         HStack(spacing: 14) {
                             icon("target")

@@ -50,7 +50,7 @@ xcodebuild -exportArchive -archivePath build/Finance.xcarchive -exportOptionsPli
 ## Tech Stack
 
 - **React 18** with React Router v6 (lazy-loaded pages)
-- **Zustand** for state management (stores: user, transaction, category, tag, stats, loading)
+- **Zustand** for state management (stores: user, ledger, ui, toast, category, tag, sync, loading)
 - **Backend**: Bun + Hono + Drizzle ORM over **Postgres 17** (`backend/`)
 - **Tailwind CSS 3** with Radix UI primitives (shadcn/ui pattern)
 - **Recharts** for statistics visualizations
@@ -65,7 +65,7 @@ REST + SSE → Zustand stores → React components. The `DataBaseClient` in `src
 
 ### Key Patterns
 
-- **Transaction store** (`src/stores/transaction.ts`): auto-splits into `expenses[]` and `earnings[]`, handles sorting and deduplication
+- **Ledger store** (`src/stores/ledger.ts`): transactions by year with live subscriptions, optimistic save, undo-able delete, budgets; screens read it through `transactionsIn` / `summarize` / `budgetUsage`
 - **Categories** have a `type` field (expense/earning) and `excludeFromBudget` flag — budget calculations must respect this
 - **Protected routes** redirect to `/login`; the session is checked once at boot by `checkUserIsLoggedIn` in `src/api/auth.ts`
 - **Auth**: email + password, Argon2id, httpOnly session cookie. No signup route — accounts come from `bun run user:create`
@@ -77,8 +77,10 @@ REST + SSE → Zustand stores → React components. The `DataBaseClient` in `src
 
 ### Styling
 
-- Theme colors: background `#eaefea` (mint), expense `#cf1322` (red), earning `#3f8600` (green)
-- Font: Montserrat (loaded from `/public/fonts/`)
+- The web mirrors the iOS app (`ios/Finance/Design/Theme.swift` is the reference): screens in `src/features/*`, shared pieces in `src/ui/*` (kit, Sheet, MonthSwitcher, format), shell/tab bar/composer in `src/app/*`, state in `src/stores/{ledger,ui,toast}.ts`
+- Colors are CSS-var RGB triplets in `src/style.css` (`:root` + `.dark`), exposed as Tailwind tokens: canvas, surface, well, chip, line, ink/ink-2/ink-3, lime, income, expense, violet, warn. Appearance system/light/dark (`useTheme`)
+- Font: system stack (SF Pro on Apple). Logo: `design/logo-ring.svg` (budget ring around €)
+- `bun run dev` then open `/?demo`: dev-only sample backend (`src/api/demo.ts`), no server or login; `?demo=off` leaves it. Never in builds
 - UI components in `src/components/ui/` use `cn()` utility (clsx + tailwind-merge)
 
 ## Deployment

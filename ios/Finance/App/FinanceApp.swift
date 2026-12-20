@@ -4,6 +4,7 @@ import SwiftUI
 struct FinanceApp: App {
     @State private var store = AppStore.shared
     @State private var router = Router.shared
+    @State private var bank = BankStore.shared
     @AppStorage(Appearance.key) private var appearance: Appearance = .system
 
     var body: some Scene {
@@ -11,6 +12,7 @@ struct FinanceApp: App {
             RootView()
                 .environment(store)
                 .environment(router)
+                .environment(bank)
                 .preferredColorScheme(appearance.scheme)
                 .tint(Theme.ink)
         }
@@ -37,6 +39,7 @@ final class Router {
     var composer: Composer?
     var showProfile = false
     var showBudgets = false
+    var showBank = false
     /// Set by Stats when a category is tapped; Activity applies and clears it.
     var activityCategory: String?
     var activityType: TransactionType?
@@ -48,6 +51,7 @@ final class Router {
         case "activity": tab = .activity
         case "stats": tab = .stats
         case "lists": tab = .lists
+        case "bank": showBank = true
         case "profile": showProfile = true
         default: break
         }
