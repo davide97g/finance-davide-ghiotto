@@ -48,6 +48,12 @@ services:
       ENABLE_BANKING_KEY: ${ENABLE_BANKING_KEY:-}
       BANK_REDIRECT_URL: https://${APP_DOMAIN}/bank/callback
       BANK_SYNC_HOURS: ${BANK_SYNC_HOURS:-12}
+      # Push notifications. The .p8 lives on the host (never in git or env);
+      # the key id is not secret. Without the file, push stays off.
+      APNS_KEY_FILE: /run/secrets/apns.p8
+      APNS_KEY_ID: ${APNS_KEY_ID:-46GNDV229K}
+    volumes:
+      - ${APNS_KEY_PATH:-/home/davide/secrets/finance/apns.p8}:/run/secrets/apns.p8:ro
     expose:
       - "3000"
     healthcheck:
