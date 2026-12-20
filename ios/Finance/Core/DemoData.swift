@@ -6,6 +6,17 @@ import Foundation
 extension AppStore {
     static var isDemo: Bool { ProcessInfo.processInfo.arguments.contains("-demo") }
 
+    static let demoRecurring: [Recurring] = [
+        Recurring(id: "r1", description: "Affitto", amount: 950, category: "c3", type: .expense,
+                  dayOfMonth: 1, active: true, lastPeriod: DateFormatting.period(.now)),
+        Recurring(id: "r2", description: "Stipendio", amount: 2850, category: "e1", type: .earning,
+                  dayOfMonth: 10, active: true, lastPeriod: DateFormatting.period(.now)),
+        Recurring(id: "r3", description: "Netflix", amount: 13.99, category: "c8", type: .expense,
+                  dayOfMonth: 5, active: true, lastPeriod: DateFormatting.period(.now)),
+        Recurring(id: "r4", description: "Palestra", amount: 49, category: "c6", type: .expense,
+                  dayOfMonth: 15, active: false, lastPeriod: "2026-03"),
+    ]
+
     func loadDemo() {
         user = AppUser(uid: "demo", email: "davide@example.com", displayName: "Davide Ghiotto", photoURL: nil, isAdmin: true)
         categories = [

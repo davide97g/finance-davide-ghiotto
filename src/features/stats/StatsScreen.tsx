@@ -46,6 +46,8 @@ import {
 	Segmented,
 } from "../../ui/kit";
 import MonthSwitcher from "../../ui/MonthSwitcher";
+import { YearExportButton } from "../export/ExportButton";
+import { WrappedRow } from "../wrapped/entry";
 import { useStats } from "./state";
 
 /**
@@ -126,6 +128,7 @@ export default function StatsScreen() {
 							}}
 						/>
 					)}
+					{scope === "year" && <YearExportButton />}
 				</div>
 			</header>
 			{scope === "month" ? (
@@ -553,6 +556,7 @@ function YearContent() {
 
 	return (
 		<div key={year} className="space-y-4 animate-fade-in">
+			<WrappedRow year={year} />
 			<div className="grid grid-cols-2 gap-3">
 				<Kpi
 					title="Income"

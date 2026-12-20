@@ -43,6 +43,8 @@ import {
 import MonthSwitcher from "../../ui/MonthSwitcher";
 import BankCard from "../bank/BankCard";
 import BudgetsCard from "../budgets/BudgetsCard";
+import NetWorthCard from "../networth/NetWorthSheet";
+import { WrappedHomeCard } from "../wrapped/entry";
 import { StackedBar, SyncBadge, TrendPill } from "./parts";
 
 /** Port of `ios/Finance/Features/HomeView.swift`. */
@@ -78,7 +80,9 @@ export default function HomeScreen() {
 				<Header />
 				<Hero summary={data.summary} previous={data.previous} month={month} />
 				<Flows income={data.summary.income} expenses={data.summary.expenses} />
+				<WrappedHomeCard />
 				<BankCard />
+				<NetWorthCard />
 				<BudgetsCard month={month} />
 				<Spending
 					current={data.transactions}

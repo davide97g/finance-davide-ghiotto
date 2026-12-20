@@ -2,7 +2,10 @@ import { and, eq, gte, lte } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "../db/client";
 import { transactions } from "../db/schema";
+import type { SessionUser } from "../lib/auth";
+import { matchAfterWrite } from "../lib/bank-match";
 import { newId } from "../lib/id";
+import { afterTransactionCreated } from "../lib/notify";
 import { publish } from "../lib/realtime";
 import { toTransaction } from "../lib/serialize";
 
@@ -65,6 +68,10 @@ transactionRoutes.post("/", async (c) => {
 		.values(toRow(body, newId()))
 		.returning();
 	publish("transactions", "create");
+	matchAfterWrite([row.date]);
+	// Push alerts (budget crossed, large expense); never delays or fails the write.
+	const actor = (c.var as { user?: SessionUser }).user;
+	void afterTransactionCreated(row, actor?.uid ?? "");
 	return c.json(toTransaction(row), 201);
 });
 
@@ -78,6 +85,7 @@ transactionRoutes.post("/bulk", async (c) => {
 		.values(body.map((item) => toRow(item, newId())))
 		.returning();
 	publish("transactions", "create");
+	matchAfterWrite(rows.map((r) => r.date));
 	return c.json(rows.map(toTransaction), 201);
 });
 
@@ -94,6 +102,7 @@ transactionRoutes.put("/:id", async (c) => {
 	if (!row) return c.json({ error: "not found" }, 404);
 
 	publish("transactions", "update");
+	matchAfterWrite([row.date]);
 	return c.json(toTransaction(row));
 });
 

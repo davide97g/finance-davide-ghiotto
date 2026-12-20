@@ -4,16 +4,19 @@
  * or dismissed. Re-running is safe: rows are unique per account and
  * external id, so a repeated window only adds what is new.
  */
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { db } from "../db/client";
 import { bankAccounts, bankSessions, bankTransactions } from "../db/schema";
+import { recordBalanceSnapshots } from "./balance-snapshots";
 import { daysBefore, mapTransactions, pickBalance } from "./bank-map";
+import { autoMatch } from "./bank-match";
 import {
 	type CreatedSession,
 	EnableBanking,
 	isConfigured,
 	type PsuContext,
 } from "./enablebanking";
+import { ecbRate, eurAmount } from "./fx";
 import { newId } from "./id";
 import { publish } from "./realtime";
 
@@ -135,6 +138,12 @@ const syncAccount = async (
 			added += inserted.length;
 		}
 
+		const balanceEur = balance
+			? await balanceInEur(
+					balance.balance_amount.amount,
+					balance.balance_amount.currency,
+				)
+			: null;
 		await db
 			.update(bankAccounts)
 			.set({
@@ -143,6 +152,7 @@ const syncAccount = async (
 				...(balance
 					? {
 							balance: Number(balance.balance_amount.amount).toFixed(2),
+							balanceEur,
 							balanceAt: new Date(),
 							currency: account.currency ?? balance.balance_amount.currency,
 						}
@@ -157,6 +167,70 @@ const syncAccount = async (
 			.set({ lastSyncError: message(error).slice(0, 500) })
 			.where(eq(bankAccounts.id, account.id));
 		return 0;
+	}
+};
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+const balanceInEur = async (amount: string, currency: string | null) => {
+	const rate = await ecbRate(currency ?? "EUR", today());
+	return rate ? (Number(amount) / rate).toFixed(2) : null;
+};
+
+/**
+ * Euro amounts still missing (rows from before conversion existed, or a day
+ * the ECB could not be reached), then the automatic matching. Safe to run
+ * any time; failures only log, they never fail a sync.
+ */
+export const reconcileBank = async () => {
+	try {
+		await db
+			.update(bankTransactions)
+			.set({ amountEur: bankTransactions.amount })
+			.where(
+				and(
+					isNull(bankTransactions.amountEur),
+					eq(bankTransactions.currency, "EUR"),
+				),
+			);
+		const foreign = await db
+			.select()
+			.from(bankTransactions)
+			.where(isNull(bankTransactions.amountEur));
+		for (const row of foreign) {
+			const amountEur = await eurAmount(row);
+			if (amountEur)
+				await db
+					.update(bankTransactions)
+					.set({ amountEur })
+					.where(eq(bankTransactions.id, row.id));
+		}
+		const accounts = await db
+			.select()
+			.from(bankAccounts)
+			.where(
+				and(isNotNull(bankAccounts.balance), isNull(bankAccounts.balanceEur)),
+			);
+		for (const account of accounts) {
+			const balanceEur = await balanceInEur(
+				account.balance as string,
+				account.currency,
+			);
+			if (balanceEur)
+				await db
+					.update(bankAccounts)
+					.set({ balanceEur })
+					.where(eq(bankAccounts.id, account.id));
+		}
+	} catch (error) {
+		console.error("bank: euro conversion failed", message(error));
+	}
+	try {
+		const linked = await autoMatch();
+		if (linked)
+			console.log(`bank: ${linked} movement(s) matched automatically`);
+	} catch (error) {
+		console.error("bank: automatic matching failed", message(error));
 	}
 };
 
@@ -209,6 +283,10 @@ export const syncBanks = (
 			const session = byId.get(account.sessionId as string);
 			if (session) added += await syncAccount(account, session, psu);
 		}
+		await reconcileBank();
+		await recordBalanceSnapshots().catch((e) =>
+			console.error("bank: snapshot failed", message(e)),
+		);
 		publish("bank", "update");
 		return { accounts: accounts.length, added };
 	})().finally(() => {
@@ -241,4 +319,6 @@ export const startBankScheduler = () => {
 			.catch((error) => console.error("bank sync failed", message(error)));
 	setTimeout(tick, 60_000);
 	setInterval(tick, HOUR_MS);
+	// Fills euro amounts and matches once at boot, even with no sync due.
+	setTimeout(() => void reconcileBank(), 20_000);
 };

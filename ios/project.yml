@@ -9,8 +9,8 @@ settings:
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: DA596D32QB
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.1.0"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "1.2.0"
+    CURRENT_PROJECT_VERSION: "5"
 targets:
   Finance:
     type: application
@@ -24,6 +24,8 @@ targets:
       properties:
         com.apple.security.application-groups:
           - group.it.davideghiotto.finance
+        # Xcode swaps in "production" when exporting for TestFlight/App Store.
+        aps-environment: development
     info:
       path: Support/Finance-Info.plist
       properties:
@@ -34,12 +36,13 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: it.davideghiotto.finance
         PRODUCT_NAME: Finance
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Finance
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_NSFaceIDUsageDescription: Unlock Finance with Face ID.
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         ENABLE_PREVIEWS: YES
@@ -66,7 +69,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: it.davideghiotto.finance.widgets
         GENERATE_INFOPLIST_FILE: YES
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
   FinanceTests:

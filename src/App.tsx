@@ -8,6 +8,9 @@ import { useUserStore } from "./stores/user";
 
 const Login = React.lazy(() => import("./pages/Login"));
 const Bank = React.lazy(() => import("./pages/Bank"));
+const WrappedScreen = React.lazy(
+	() => import("./features/wrapped/WrappedScreen"),
+);
 const HomeScreen = React.lazy(() => import("./features/home/HomeScreen"));
 const ActivityScreen = React.lazy(
 	() => import("./features/activity/ActivityScreen"),
@@ -90,6 +93,15 @@ export default function App() {
 			<Suspense fallback={null}>
 				<Routes>
 					<Route path="/login" element={<Login />} />
+					{/* Year in review: full screen, outside the tab frame. */}
+					<Route
+						path="/wrapped/:year"
+						element={
+							<ProtectedRoute>
+								<WrappedScreen />
+							</ProtectedRoute>
+						}
+					/>
 					<Route
 						element={
 							<ProtectedRoute>

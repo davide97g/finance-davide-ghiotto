@@ -65,6 +65,7 @@ final class AppStore {
     private var networkUp = true
     /// DEBUG `-demo` launch: sample data, no network.
     private var demo = false
+    var isDemo: Bool { demo }
 
     init() {
         monitor.pathUpdateHandler = { [weak self] path in
@@ -176,10 +177,12 @@ final class AppStore {
     func logout() {
         events?.stop()
         events = nil
+        PushStore.shared.forgetOnServer()
         api.logout()
         clearData()
         SnapshotStore.wipe()
         BankStore.shared.wipe()
+        NetWorthStore.shared.wipe()
         withAnimation(.smooth) { phase = .signedOut }
     }
 
@@ -217,7 +220,7 @@ final class AppStore {
                  byYear: byYear, outbox: outbox, groceries: groceries, todos: todos, budgets: budgets)
     }
 
-    private func schedulePersist() {
+    func schedulePersist() {
         guard !demo, user != nil else { return }
         persistTask?.cancel()
         persistTask = Task {
@@ -274,8 +277,9 @@ final class AppStore {
         await refresh()
         startEvents()
         async let bank: Void = BankStore.shared.changed()
+        async let push: Void = PushStore.shared.upload()
         await syncRecurring()
-        _ = await bank
+        _ = await (bank, push)
     }
 
     private func markOnline() {

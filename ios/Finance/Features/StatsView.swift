@@ -41,6 +41,8 @@ struct StatsView: View {
                 Spacer()
                 if scope == .month {
                     pillToggle([TransactionType.expense, .earning], selection: $kind) { $0 == .expense ? "Out" : "In" }
+                } else {
+                    yearExport
                 }
             }
         }
@@ -84,6 +86,24 @@ struct StatsView: View {
         .frame(height: 40)
         .background(Theme.surface, in: Capsule())
         .animation(.snappy, value: year)
+    }
+
+    /// Every transaction of the year, as a CSV.
+    private var yearExport: some View {
+        let rows = store.transactions(year: year)
+        let name = CSVExport.fileName(year: year)
+        return ShareLink(item: CSVFile(name: name, transactions: rows, store: store),
+                         preview: SharePreview(name)) {
+            Label("Export", systemImage: "square.and.arrow.up")
+                .font(.app(14, .semibold))
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .background(Theme.surface, in: Capsule())
+        }
+        .disabled(rows.isEmpty)
+        .opacity(rows.isEmpty ? 0.4 : 1)
+        .accessibilityLabel("Export \(String(year)) as CSV")
     }
 
     // MARK: Month
@@ -292,6 +312,7 @@ struct StatsView: View {
         let summary = store.summary(year: year)
         let rows = store.transactions(year: year).filter(store.counts(toward:))
 
+        WrappedRow(year: year)
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
             kpi("Income", Money.compact(summary.income), Theme.income)
             kpi("Expenses", Money.compact(summary.expenses), Theme.expense)

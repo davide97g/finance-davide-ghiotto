@@ -14,12 +14,18 @@ struct HomeView: View {
             ScrollView {
                 VStack(spacing: 22) {
                     header
-                    hero(summary: summary, previous: previous, month: month)
-                    flows(summary)
-                    BankCard()
-                    BudgetsCard(month: month)
-                    spending(month: month, total: summary.expenses).id("spending")
-                    recent(transactions).id("recent")
+                    // One column on iPhone, two side by side on iPad.
+                    AdaptiveColumns(spacing: 22) {
+                        hero(summary: summary, previous: previous, month: month)
+                        flows(summary)
+                        WrappedHomeCard()
+                        BankCard()
+                        NetWorthCard()
+                        BudgetsCard(month: month)
+                    } trailing: {
+                        spending(month: month, total: summary.expenses).id("spending")
+                        recent(transactions).id("recent")
+                    }
                 }
                 .padding(.horizontal, Theme.pad)
                 .padding(.bottom, 24)
@@ -33,6 +39,7 @@ struct HomeView: View {
         }
         .scrollIndicators(.hidden)
         .refreshable { await store.refresh() }
+        .modifier(NetWorthHost())
         .background(Theme.canvas)
     }
 

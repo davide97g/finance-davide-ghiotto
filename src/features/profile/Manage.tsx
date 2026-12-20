@@ -310,6 +310,15 @@ export function TagsView({ onBack }: { onBack: () => void }) {
 // MARK: Recurring
 
 /** Monthly templates: pause or delete (existing transactions stay). */
+/** This month once its due day has passed, else last month (YYYY-MM). */
+const resumePeriod = (day: number, today = new Date()): string => {
+	const at =
+		today.getDate() < day
+			? new Date(today.getFullYear(), today.getMonth() - 1, 1)
+			: today;
+	return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}`;
+};
+
 export function RecurringView({ onBack }: { onBack: () => void }) {
 	const [rows, setRows] = useState<Recurring[] | null>(null);
 	const [deleting, setDeleting] = useState<Recurring | null>(null);
@@ -326,7 +335,17 @@ export function RecurringView({ onBack }: { onBack: () => void }) {
 	}, []);
 
 	const setActive = (recurring: Recurring, active: boolean) => {
-		const updated = { ...recurring, active };
+		// The server back-fills every month after lastPeriod, so resuming a
+		// template paused for months would add them all at once. Mark the
+		// months in between as done (same rule as iOS `resumePeriod`).
+		const updated = {
+			...recurring,
+			active,
+			lastPeriod:
+				active && !recurring.active
+					? resumePeriod(recurring.dayOfMonth)
+					: recurring.lastPeriod,
+		};
 		setRows(
 			(prev) => prev?.map((r) => (r.id === recurring.id ? updated : r)) ?? prev,
 		);

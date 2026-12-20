@@ -18,6 +18,8 @@ export interface BankAccount {
 	currency: string | null;
 	enabled: boolean;
 	balance: number | null;
+	/** `balance` in euros (ECB rate); null while no rate is known. */
+	balanceEur?: number | null;
 	balanceAt: string | null;
 	lastSyncAt: string | null;
 	lastSyncError: string | null;
@@ -46,11 +48,17 @@ export interface BankMovement {
 	date: string;
 	amount: number;
 	currency: string;
+	/** Euros for totals and display; null while a foreign rate is unknown. */
+	amountEur?: number | null;
+	/** What was paid in another currency ("$12.00"), when it was. */
+	original?: { amount: number; currency: string } | null;
 	type: "expense" | "earning";
 	counterparty: string | null;
 	description: string;
 	status: "new" | "imported" | "dismissed";
 	transactionId: string | null;
+	/** `auto`, `manual`, `import`, or `unlinked` after an undo. */
+	matchedBy?: "auto" | "manual" | "import" | "unlinked" | null;
 	suggestedCategory: string | null;
 	match: Transaction | null;
 }
@@ -103,6 +111,11 @@ export const Bank = {
 			{
 				transactionId,
 			},
+		),
+	/** Undoes a link: the movement goes back to the inbox. */
+	unlink: (id: string) =>
+		api.post<{ ok: true }>(
+			`/bank/transactions/${encodeURIComponent(id)}/unlink`,
 		),
 	setStatus: (ids: string[], status: "new" | "dismissed") =>
 		api.post<{ updated: number }>("/bank/transactions/status", { ids, status }),

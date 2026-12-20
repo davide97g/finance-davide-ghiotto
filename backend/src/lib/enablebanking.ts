@@ -83,6 +83,16 @@ export interface BankTransaction {
 	remittance_information?: string[] | null;
 	bank_transaction_code?: { description?: string; code?: string } | null;
 	note?: string | null;
+	/**
+	 * Card payments abroad: `instructed_amount` is what was paid in the other
+	 * currency, `transaction_amount` what the account was charged.
+	 */
+	exchange_rate?: {
+		unit_currency?: string | null;
+		exchange_rate?: string | null;
+		rate_type?: string | null;
+		instructed_amount?: Amount | null;
+	} | null;
 }
 
 export class EnableBankingError extends Error {

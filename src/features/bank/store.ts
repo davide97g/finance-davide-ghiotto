@@ -137,10 +137,18 @@ export function consentWarnings(status: BankStatus) {
 	});
 }
 
+export const isEuroAccount = (a: BankAccount) =>
+	(a.currency ?? "EUR") === "EUR";
+
+/** What an account holds in euros; null while a foreign rate is unknown. */
+export const accountEuros = (a: BankAccount) =>
+	a.balanceEur ?? (isEuroAccount(a) ? a.balance : null);
+
+/** Every enabled account, foreign ones converted. */
 export const euroBalance = (status: BankStatus) =>
 	status.accounts
-		.filter((a) => a.enabled && (a.currency ?? "EUR") === "EUR")
-		.reduce((sum, a) => sum + (a.balance ?? 0), 0);
+		.filter((a) => a.enabled)
+		.reduce((sum, a) => sum + (accountEuros(a) ?? 0), 0);
 
 export const lastSync = (status: BankStatus): Date | null => {
 	const times = status.accounts
