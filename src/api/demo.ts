@@ -6,6 +6,7 @@
  * ships.
  */
 import type { Transaction } from "../models/transaction";
+import { demoInvestments, demoInvestmentsTotal } from "./demoInvestments";
 
 const MONTHS = [
 	"January",
@@ -315,40 +316,73 @@ let movements = [
 const json = <T>(value: T) => JSON.parse(JSON.stringify(value)) as T;
 
 let goal: Record<string, unknown> = {
-	amount: 40000,
-	date: `${today.getFullYear() + 1}-12-31`,
+	amount: 100000,
+	date: `${today.getFullYear() + 3}-12-31`,
 	label: "House deposit",
 };
 
-/** Months ending at today's bank total; the last four read from snapshots. */
-function demoNetWorth(count: number) {
-	const current = bankAccounts
+const demoCash = () =>
+	bankAccounts
 		.filter((a) => a.enabled)
 		.reduce((sum, a) => {
 			const eur = (a as { balanceEur?: number | null }).balanceEur;
 			return sum + (eur ?? (a.currency === "EUR" ? a.balance : 0));
 		}, 0);
+
+/**
+ * Months ending at today's bank total; the last four read from snapshots.
+ * Investments were first tracked five months ago, drifting up to today's.
+ */
+function demoNetWorth(count: number) {
+	const current = demoCash();
+	const invested = demoInvestmentsTotal();
+	const tracked = 5;
 	let s = 11;
 	const r = () => {
 		s = (s * 16807) % 2147483647;
 		return (s - 1) / 2147483646;
 	};
-	const points: { month: string; value: number; estimated: boolean }[] = [];
+	const points: {
+		month: string;
+		value: number;
+		estimated: boolean;
+		cash: number;
+		investments: number | null;
+	}[] = [];
 	let value = current;
 	for (let back = 0; back < count; back++) {
 		const d = new Date(today.getFullYear(), today.getMonth() - back, 1);
+		const cash = Math.round(value * 100) / 100;
+		const investments =
+			invested > 0 && back < tracked
+				? Math.round(invested * (1 - back * 0.018 + (back % 2) * 0.006) * 100) /
+					100
+				: null;
 		points.unshift({
 			month: `${d.getFullYear()}-${pad(d.getMonth() + 1)}`,
-			value: Math.round(value * 100) / 100,
+			value: Math.round((cash + (investments ?? 0)) * 100) / 100,
+			cash,
+			investments,
 			estimated: back > 3,
 		});
 		value -= 780 + (r() * 1350 - 650);
 		if (back === 7) value += 2400; // a summer holiday dip, walking back
 	}
+	const since = new Date(
+		today.getFullYear(),
+		today.getMonth() - Math.min(tracked, count) + 1,
+		1,
+	);
 	return {
 		source: "bank",
 		asOf: dayAgo(0),
-		current: Math.round(current * 100) / 100,
+		current: points[points.length - 1].value,
+		cash: Math.round(current * 100) / 100,
+		investments: invested > 0 ? invested : null,
+		investmentsSince:
+			invested > 0
+				? `${since.getFullYear()}-${pad(since.getMonth() + 1)}`
+				: null,
 		accounts: bankAccounts.filter((a) => a.enabled).length,
 		since: points[Math.max(points.length - 4, 0)].month,
 		points,
@@ -425,6 +459,8 @@ export async function demoRequest(
 		if (method === "PUT") goal = b as typeof goal;
 		return json(goal);
 	}
+	const invest = demoInvestments(method, path, q, b, goal, demoCash());
+	if (invest !== undefined) return json(invest);
 	if (path.startsWith("/settings")) return null;
 	if (path === "/networth") return demoNetWorth(Number(q.get("months") ?? 12));
 

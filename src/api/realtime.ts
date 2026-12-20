@@ -18,7 +18,8 @@ export type Collection =
 	| "groceries"
 	| "todo"
 	| "settings"
-	| "bank";
+	| "bank"
+	| "investments";
 
 /** Firestore's `Unsubscribe`, kept so `getRT` callers are untouched. */
 export type Unsubscribe = () => void;

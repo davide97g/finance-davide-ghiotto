@@ -10,10 +10,11 @@ import {
 	Gauge,
 	LineChart,
 	Target,
+	TrendingUp,
 	X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
 	Area,
 	CartesianGrid,
@@ -37,6 +38,8 @@ import {
 	type GoalProgress,
 	goalProgress,
 	goalTitle,
+	growth,
+	hasInvestments,
 	type NetWorthPoint,
 	type NetWorthSeries,
 	pointMonth,
@@ -88,55 +91,136 @@ export default function NetWorthCard() {
 		setParams(next, { replace: true });
 	}, [params, setParams]);
 
+	const invested = hasInvestments(series);
+
 	return (
 		<>
 			{series && series.points.length > 0 && (
-				<button
-					type="button"
-					onClick={() => {
-						haptic(6);
-						useNetWorth.setState({ open: true });
-					}}
-					className="pressable flex w-full flex-col gap-3.5 rounded-card bg-surface p-4 text-left animate-fade-in"
-				>
-					<span className="flex w-full items-center gap-3.5">
-						<span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-full bg-lime-soft text-lime-ink">
-							<LineChart className="h-4 w-4" strokeWidth={2.6} />
-						</span>
-						<span className="min-w-0 flex-1">
-							<span className="block text-[13px] font-medium text-ink-2">
-								Net worth
+				<div className="overflow-hidden rounded-card bg-surface animate-fade-in">
+					<button
+						type="button"
+						onClick={() => {
+							haptic(6);
+							useNetWorth.setState({ open: true });
+						}}
+						className="pressable flex w-full flex-col gap-3.5 p-4 text-left"
+					>
+						<span className="flex w-full items-center gap-3.5">
+							<span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-full bg-lime-soft text-lime-ink">
+								<LineChart className="h-4 w-4" strokeWidth={2.6} />
 							</span>
-							<span className="num block truncate text-[20px] font-semibold text-ink">
-								{Money.format(series.current)}
-							</span>
-						</span>
-						<Sparkline points={series.points.slice(-12)} />
-						<ChevronRight
-							className="h-4 w-4 shrink-0 text-ink-3"
-							strokeWidth={2.6}
-							aria-hidden
-						/>
-					</span>
-					{goal && progress && (
-						<span className="flex w-full flex-col gap-[7px]">
-							<GoalBar fraction={progress.fraction} className="h-2" />
-							<span className="flex justify-between gap-3 text-[12px] font-medium text-ink-2">
-								<span className="truncate">
-									{Money.percent(progress.fraction)} of {goalTitle(goal)}
+							<span className="min-w-0 flex-1">
+								<span className="block text-[13px] font-medium text-ink-2">
+									Net worth
 								</span>
-								<span
-									className={cn("shrink-0", GoalCopy.tone(progress.verdict))}
-								>
-									{GoalCopy.short(progress, Money.compact)}
+								<span className="num block truncate text-[20px] font-semibold text-ink">
+									{Money.format(series.current)}
 								</span>
 							</span>
+							<Sparkline points={series.points.slice(-12)} />
+							<ChevronRight
+								className="h-4 w-4 shrink-0 text-ink-3"
+								strokeWidth={2.6}
+								aria-hidden
+							/>
 						</span>
-					)}
-				</button>
+						{invested && (
+							<Split
+								cash={
+									series.cash ??
+									series.points[series.points.length - 1]?.cash ??
+									0
+								}
+								investments={series.investments ?? 0}
+							/>
+						)}
+						{goal && progress && (
+							<span className="flex w-full flex-col gap-[7px]">
+								<GoalBar fraction={progress.fraction} className="h-2" />
+								<span className="flex justify-between gap-3 text-[12px] font-medium text-ink-2">
+									<span className="truncate">
+										{Money.percent(progress.fraction)} of {goalTitle(goal)}
+									</span>
+									<span
+										className={cn("shrink-0", GoalCopy.tone(progress.verdict))}
+									>
+										{GoalCopy.short(progress, Money.compact)}
+									</span>
+								</span>
+							</span>
+						)}
+					</button>
+					{invested && <InvestmentsLink className="border-t border-line" />}
+				</div>
 			)}
 			<NetWorthSheet />
 		</>
+	);
+}
+
+/** "● Cash € 24.884   ● Investments € 41.505", dots in the chart's colours. */
+function Split({ cash, investments }: { cash: number; investments: number }) {
+	return (
+		<span className="flex w-full flex-wrap gap-x-4 gap-y-1 text-[13px] font-medium text-ink-2">
+			<span className="flex items-center gap-1.5">
+				<span className="h-2 w-2 rounded-full bg-lime ring-1 ring-inset ring-ink/10" />
+				Cash{" "}
+				<span className="num font-semibold text-ink">
+					{Money.compact(cash)}
+				</span>
+			</span>
+			<span className="flex items-center gap-1.5">
+				<span className="h-2 w-2 rounded-full bg-violet" />
+				Investments{" "}
+				<span className="num font-semibold text-ink">
+					{Money.compact(investments)}
+				</span>
+			</span>
+		</span>
+	);
+}
+
+/** Row that opens the Investments screen (closing the sheet first). */
+function InvestmentsLink({
+	className,
+	detail,
+}: {
+	className?: string;
+	detail?: string;
+}) {
+	const navigate = useNavigate();
+	return (
+		<button
+			type="button"
+			onClick={() => {
+				haptic(6);
+				useNetWorth.setState({ open: false });
+				navigate("/investments");
+			}}
+			className={cn(
+				"flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-well/60 active:bg-well",
+				className,
+			)}
+		>
+			<span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-violet-soft text-violet">
+				<TrendingUp className="h-3.5 w-3.5" strokeWidth={2.6} />
+			</span>
+			<span className="min-w-0 flex-1">
+				<span className="block text-[15px] font-medium text-ink">
+					Investments
+				</span>
+				{detail && (
+					<span className="block truncate text-[12px] font-medium text-ink-3">
+						{detail}
+					</span>
+				)}
+			</span>
+			<ChevronRight
+				className="h-4 w-4 shrink-0 text-ink-3"
+				strokeWidth={2.6}
+				aria-hidden
+			/>
+		</button>
 	);
 }
 
@@ -272,6 +356,14 @@ function NetWorthBody({ onEdit }: { onEdit: () => void }) {
 							onRange={setRange}
 							onSelect={setSelected}
 						/>
+						<InvestmentsLink
+							className="rounded-card bg-surface py-3.5"
+							detail={
+								hasInvestments(series)
+									? "Holdings, allocation and projection"
+									: "Track your ETFs and shares"
+							}
+						/>
 						<GoalCard goal={goal} progress={progress} onEdit={onEdit} />
 					</>
 				) : loading ? (
@@ -301,7 +393,9 @@ function Header({
 	selected: NetWorthPoint | null;
 }) {
 	const value = selected?.value ?? series.current;
-	const change = points[points.length - 1].value - points[0].value;
+	// Holdings typed in for the first time are not growth.
+	const change = growth(points);
+	const shown = selected ?? points[points.length - 1];
 	const up = change >= 0;
 	const source =
 		series.source === "bank"
@@ -315,6 +409,12 @@ function Header({
 					: source}
 			</p>
 			<AmountView value={value} size={40} className="text-ink" />
+			{hasInvestments(series) && (
+				<Split
+					cash={shown.cash ?? shown.value}
+					investments={shown.investments ?? 0}
+				/>
+			)}
 			{points.length > 1 && (
 				<span
 					className={cn(
@@ -357,11 +457,14 @@ function ChartCard({
 	onSelect: (month: string | null) => void;
 }) {
 	const gradient = `nw-${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
+	// Cash and investments as two bands under the total line.
+	const split = hasInvestments(series);
 	const high = Math.max(...points.map((p) => p.value));
 	// The goal line shows when it's within reach of the chart; otherwise it flattens the trend.
 	const showGoal = !!goal && goal.amount <= high * 2 + 1;
 	const domain = domainOf([
 		...points.map((p) => p.value),
+		...(split ? points.map((p) => p.cash ?? p.value) : []),
 		...(showGoal && goal ? [goal.amount] : []),
 	]);
 	// Two keys per row: a segment is dashed when either end is estimated.
@@ -370,9 +473,13 @@ function ChartCard({
 		const prev = points[i - 1];
 		const dashedOut = !!next && (p.estimated || next.estimated);
 		const dashedIn = !!prev && (p.estimated || prev.estimated);
+		const cash = p.cash ?? p.value;
 		return {
 			month: p.month,
 			value: p.value,
+			cash,
+			invested:
+				p.investments != null ? ([cash, p.value] as [number, number]) : null,
 			estimated: p.estimated,
 			dashed: dashedOut || dashedIn ? p.value : null,
 			solid: (next && !dashedOut) || (prev && !dashedIn) ? p.value : null,
@@ -380,6 +487,13 @@ function ChartCard({
 	});
 	const last = points[points.length - 1];
 	const hasEstimates = series.points.some((p) => p.estimated);
+	// Months on screen from before the holdings were tracked show cash only.
+	const trackedFrom =
+		split &&
+		series.investmentsSince &&
+		points.some((p) => p.investments == null)
+			? series.investmentsSince
+			: null;
 
 	return (
 		<Card className="space-y-3.5 p-5">
@@ -456,7 +570,7 @@ function ChartCard({
 							cursor={{ stroke: "rgb(var(--ink3))", strokeDasharray: "3 3" }}
 						/>
 						<Area
-							dataKey="value"
+							dataKey={split ? "cash" : "value"}
 							type="monotone"
 							stroke="none"
 							fill={`url(#${gradient})`}
@@ -464,6 +578,18 @@ function ChartCard({
 							activeDot={false}
 							animationDuration={600}
 						/>
+						{split && (
+							<Area
+								dataKey="invested"
+								type="monotone"
+								stroke="none"
+								fill="rgb(var(--violet))"
+								fillOpacity={0.3}
+								activeDot={false}
+								connectNulls={false}
+								animationDuration={600}
+							/>
+						)}
 						<Line
 							dataKey="dashed"
 							type="monotone"
@@ -517,15 +643,35 @@ function ChartCard({
 					</ComposedChart>
 				</ResponsiveContainer>
 			</div>
-			{(hasEstimates || series.source === "ledger") && (
+			{(split || hasEstimates || series.source === "ledger") && (
 				<>
-					<div className="flex gap-4">
+					<div className="flex flex-wrap gap-x-4 gap-y-1.5">
 						<Legend
 							swatch={<span className="h-[3px] w-4 rounded-full bg-ink" />}
 							title={
-								series.source === "bank" ? "Bank balances" : "Logged savings"
+								split
+									? "Total"
+									: series.source === "bank"
+										? "Bank balances"
+										: "Logged savings"
 							}
 						/>
+						{split && (
+							<>
+								<Legend
+									swatch={
+										<span className="h-2.5 w-4 rounded-[3px] bg-lime/70" />
+									}
+									title={series.source === "bank" ? "Cash" : "Savings"}
+								/>
+								<Legend
+									swatch={
+										<span className="h-2.5 w-4 rounded-[3px] bg-violet/50" />
+									}
+									title="Investments"
+								/>
+							</>
+						)}
 						{hasEstimates && (
 							<Legend
 								swatch={
@@ -542,11 +688,20 @@ function ChartCard({
 							/>
 						)}
 					</div>
-					<p className="text-[12px] text-ink-2">
-						{series.source === "bank"
-							? "Dashed months are estimated: walked back from today's balance with the bank movements, and with your logged income and expenses before the bank history starts. They turn solid as daily balances are recorded."
-							: "No bank is linked, so this is your logged income minus expenses, added up month by month. Categories left out of budgets are left out here too."}
-					</p>
+					{trackedFrom && (
+						<p className="text-[12px] font-medium text-ink-2">
+							Investments tracked from{" "}
+							{GoalCopy.longMonth(pointMonth({ month: trackedFrom }))}: earlier
+							months show cash only.
+						</p>
+					)}
+					{(hasEstimates || series.source === "ledger") && (
+						<p className="text-[12px] text-ink-2">
+							{series.source === "bank"
+								? "Dashed months are estimated: walked back from today's balance with the bank movements, and with your logged income and expenses before the bank history starts. They turn solid as daily balances are recorded."
+								: "No bank is linked, so this is your logged income minus expenses, added up month by month. Categories left out of budgets are left out here too."}
+						</p>
+					)}
 				</>
 			)}
 		</Card>

@@ -337,3 +337,49 @@ export const notificationsSent = pgTable("notifications_sent", {
 	key: text("key").primaryKey(),
 	sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * Investments typed in by hand (no broker API): one row per position per
+ * broker. Prices come from a public quote feed (`lib/prices.ts`) by `symbol`,
+ * converted to euros; `manualPrice` (EUR) stands in when there is no symbol
+ * or the feed fails.
+ */
+export const holdings = pgTable("holdings", {
+	id: text("id").primaryKey(),
+	/** Whose position it is; null = the household's. */
+	ownerId: text("owner_id").references(() => users.id, {
+		onDelete: "set null",
+	}),
+	broker: text("broker").notNull(),
+	name: text("name").notNull(),
+	isin: text("isin"),
+	/** Quote symbol, e.g. `VUSA.AS`. */
+	symbol: text("symbol"),
+	quantity: numeric("quantity", { precision: 20, scale: 8 }).notNull(),
+	/** Average buy price per share in euros (fees included where the broker does). */
+	avgPrice: numeric("avg_price", { precision: 18, scale: 6 }),
+	manualPrice: numeric("manual_price", { precision: 18, scale: 6 }),
+	/** Last quote, in `priceCurrency`. */
+	price: numeric("price", { precision: 18, scale: 6 }),
+	priceCurrency: text("price_currency"),
+	priceEur: numeric("price_eur", { precision: 18, scale: 6 }),
+	/** The close before `price`, in euros, for the day's change. */
+	previousEur: numeric("previous_eur", { precision: 18, scale: 6 }),
+	priceAt: timestamp("price_at", { withTimezone: true }),
+	createdAt: timestamp("created_at", { withTimezone: true })
+		.notNull()
+		.defaultNow(),
+	updatedAt: timestamp("updated_at", { withTimezone: true })
+		.notNull()
+		.defaultNow(),
+});
+
+/** Total value of the holdings once a day, for net worth over time. */
+export const investmentSnapshots = pgTable("investment_snapshots", {
+	date: date("date").primaryKey(),
+	value: numeric("value", { precision: 14, scale: 2 }).notNull(),
+	cost: numeric("cost", { precision: 14, scale: 2 }),
+	updatedAt: timestamp("updated_at", { withTimezone: true })
+		.notNull()
+		.defaultNow(),
+});

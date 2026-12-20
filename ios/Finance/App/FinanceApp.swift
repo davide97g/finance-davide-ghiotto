@@ -69,6 +69,7 @@ final class Router {
     var showProfile = false
     var showBudgets = false
     var showBank = false
+    var showInvestments = false
     /// Set by Stats when a category is tapped; Activity applies and clears it.
     var activityCategory: String?
     var activityType: TransactionType?
@@ -84,6 +85,8 @@ final class Router {
         case "profile": showProfile = true
         default: break
         }
+        // `-investments 1` opens the Investments screen.
+        if UserDefaults.standard.bool(forKey: "investments") { showInvestments = true }
         if let mode = UserDefaults.standard.string(forKey: "composer") {
             composer = Composer(type: .expense)
             if mode == "details" { composer = Composer(type: .expense, editing: nil, startOnDetails: true) }

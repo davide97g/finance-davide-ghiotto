@@ -17,6 +17,10 @@ export interface NetWorthPoint {
 	value: number;
 	/** Walked back from a later balance rather than read from a snapshot. */
 	estimated: boolean;
+	/** Bank balances (or the ledger's savings); absent on an older server. */
+	cash?: number;
+	/** Holdings at that month's end; null before investments were tracked. */
+	investments?: number | null;
 }
 
 export interface NetWorthSeries {
@@ -27,6 +31,12 @@ export interface NetWorthSeries {
 	/** Ledger: its first month. Bank: the first month the movement history fully covers. */
 	since: string | null;
 	points: NetWorthPoint[];
+	/** Today's cash, without investments. */
+	cash?: number;
+	/** Today's holdings; null when none are tracked. */
+	investments?: number | null;
+	/** "YYYY-MM": the first month with an investments figure. */
+	investmentsSince?: string | null;
 }
 
 export interface SavingsGoal {
@@ -72,15 +82,41 @@ export interface GoalProgress {
 	verdict: Verdict;
 }
 
+const cashOf = (p: NetWorthPoint) => p.cash ?? p.value;
+
+/**
+ * What the household added between two points: the change in cash, plus the
+ * change in investments only when both months have them, so holdings typed
+ * in for the first time don't count as a month's savings.
+ */
+export const change = (from: NetWorthPoint, to: NetWorthPoint) =>
+	cashOf(to) -
+	cashOf(from) +
+	(from.investments != null && to.investments != null
+		? to.investments - from.investments
+		: 0);
+
+/** Sum of the month-over-month changes across `points`. */
+export function growth(points: NetWorthPoint[]) {
+	let total = 0;
+	for (let i = 1; i < points.length; i++)
+		total += change(points[i - 1], points[i]);
+	return total;
+}
+
 export function pace(points: NetWorthPoint[]): number | null {
 	// The last point is the month in progress: leave it out when there is enough history.
 	const complete = points.length >= 3 ? points.slice(0, -1) : points;
 	const window = complete.slice(-7);
 	if (window.length < 2) return null;
-	return (
-		(window[window.length - 1].value - window[0].value) / (window.length - 1)
-	);
+	return growth(window) / (window.length - 1);
 }
+
+/** Investments are part of the series once any point carries them. */
+export const hasInvestments = (series: NetWorthSeries | null) =>
+	!!series &&
+	(series.investments != null ||
+		series.points.some((p) => p.investments != null));
 
 export function goalProgress(
 	goal: SavingsGoal,
@@ -190,7 +226,7 @@ export function loadNetWorth(): Promise<void> {
 	return inflight;
 }
 
-/** Reads once mounted, and again when transactions, bank or settings change. */
+/** Reads once mounted, and again when transactions, bank, settings or investments change. */
 export function useNetWorthData() {
 	useEffect(() => {
 		void loadNetWorth();
@@ -199,6 +235,7 @@ export function useNetWorthData() {
 			onCollectionChange("transactions", reload),
 			onCollectionChange("bank", reload),
 			onCollectionChange("settings", reload),
+			onCollectionChange("investments", reload),
 		];
 		return () => {
 			for (const off of offs) off();

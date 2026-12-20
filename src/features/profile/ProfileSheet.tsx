@@ -12,6 +12,7 @@ import {
 	Repeat,
 	Tag as TagIcon,
 	Target,
+	TrendingUp,
 	WifiOff,
 	X,
 } from "lucide-react";
@@ -153,6 +154,15 @@ function Root({ onOpen }: { onOpen: (screen: Screen) => void }) {
 						<Divider />
 					</>
 				)}
+				<NavRow
+					icon={TrendingUp}
+					title="Investments"
+					onClick={() => {
+						ui.openProfile(false);
+						navigate("/investments");
+					}}
+				/>
+				<Divider />
 				<NavRow
 					icon={Target}
 					title="Budgets"
