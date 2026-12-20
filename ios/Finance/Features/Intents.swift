@@ -112,7 +112,7 @@ struct AddTransactionIntent: AppIntent {
 struct LogCardPaymentIntent: AppIntent {
     static let title: LocalizedStringResource = "Log Card Payment"
     static let description = IntentDescription(
-        "Logs an Apple Pay payment as an expense. Use it in a Wallet automation with the Amount and Merchant it provides.")
+        "Logs a card payment as an expense. Use it in a Wallet transaction automation with the Amount and Merchant it provides.")
     // Runs right after a payment, when the phone may already be locked again;
     // it can only add an expense, nothing is read back.
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
