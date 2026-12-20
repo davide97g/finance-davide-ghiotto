@@ -27,3 +27,41 @@ final class ManageTests: XCTestCase {
         XCTAssertEqual(AppStore.resumePeriod(day: 15, today: date(2027, 1, 3)), "2026-12")
     }
 }
+
+/// What a Wallet automation passes to "Log Card Payment".
+final class CardPaymentTests: XCTestCase {
+    func testParsesEuroFormats() {
+        XCTAssertEqual(CardPayment.parseAmount("€12,50"), .init(value: 12.5, foreignCurrency: nil))
+        XCTAssertEqual(CardPayment.parseAmount("12.50 €"), .init(value: 12.5, foreignCurrency: nil))
+        XCTAssertEqual(CardPayment.parseAmount("EUR 1.234,56"), .init(value: 1234.56, foreignCurrency: nil))
+        XCTAssertEqual(CardPayment.parseAmount("€1.234"), .init(value: 1234, foreignCurrency: nil))
+        XCTAssertEqual(CardPayment.parseAmount("7"), .init(value: 7, foreignCurrency: nil))
+        XCTAssertEqual(CardPayment.parseAmount("-€4,2"), .init(value: 4.2, foreignCurrency: nil))
+    }
+
+    func testFlagsForeignCurrencies() {
+        XCTAssertEqual(CardPayment.parseAmount("$1,234.56"), .init(value: 1234.56, foreignCurrency: "USD"))
+        XCTAssertEqual(CardPayment.parseAmount("12.00 GBP"), .init(value: 12, foreignCurrency: "GBP"))
+    }
+
+    func testRejectsNonsense() {
+        XCTAssertNil(CardPayment.parseAmount(""))
+        XCTAssertNil(CardPayment.parseAmount("€0,00"))
+        XCTAssertNil(CardPayment.parseAmount("free"))
+    }
+
+    func testCleansShoutedMerchants() {
+        XCTAssertEqual(CardPayment.cleanMerchant("ESSELUNGA  SPA"), "Esselunga Spa")
+        XCTAssertEqual(CardPayment.cleanMerchant("McDonald's"), "McDonald's")
+    }
+
+    func testLearnsCategoryFromPastExpenses() {
+        func t(_ d: String, _ c: String) -> Transaction {
+            Transaction(id: UUID().uuidString, date: "2026-12-01", month: "December", year: "2026", amount: 10,
+                        description: d, category: c, type: .expense)
+        }
+        let history = [t("Esselunga", "groceries"), t("Esselunga Milano", "groceries"), t("Esselunga", "home"), t("Sushi", "food")]
+        XCTAssertEqual(CardPayment.category(for: "Esselunga", in: history), "groceries")
+        XCTAssertNil(CardPayment.category(for: "Ikea", in: history))
+    }
+}

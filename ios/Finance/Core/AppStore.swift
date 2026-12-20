@@ -177,10 +177,12 @@ final class AppStore {
     func logout() {
         events?.stop()
         events = nil
+        PushStore.shared.forgetOnServer()
         api.logout()
         clearData()
         SnapshotStore.wipe()
         BankStore.shared.wipe()
+        NetWorthStore.shared.wipe()
         withAnimation(.smooth) { phase = .signedOut }
     }
 
@@ -275,8 +277,9 @@ final class AppStore {
         await refresh()
         startEvents()
         async let bank: Void = BankStore.shared.changed()
+        async let push: Void = PushStore.shared.upload()
         await syncRecurring()
-        _ = await bank
+        _ = await (bank, push)
     }
 
     private func markOnline() {

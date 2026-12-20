@@ -2,9 +2,11 @@ import SwiftUI
 
 @main
 struct FinanceApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store = AppStore.shared
     @State private var router = Router.shared
     @State private var bank = BankStore.shared
+    @State private var push = PushStore.shared
     @AppStorage(Appearance.key) private var appearance: Appearance = .system
 
     var body: some Scene {
@@ -13,8 +15,35 @@ struct FinanceApp: App {
                 .environment(store)
                 .environment(router)
                 .environment(bank)
+                .environment(push)
                 .preferredColorScheme(appearance.scheme)
                 .tint(Theme.ink)
+        }
+        .commands { AppCommands(store: store, router: router) }
+    }
+}
+
+/// Hardware keyboard (iPad): ⌘N new expense, ⇧⌘N income, ⌘1…4 sections.
+/// They show in the ⌘-hold overlay and the iPadOS menu bar.
+private struct AppCommands: Commands {
+    let store: AppStore
+    let router: Router
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Expense") { router.composer = Composer(type: .expense) }
+                .keyboardShortcut("n")
+                .disabled(store.phase != .signedIn)
+            Button("New Income") { router.composer = Composer(type: .earning) }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(store.phase != .signedIn)
+        }
+        CommandMenu("Go") {
+            ForEach(Array(Tab.allCases.enumerated()), id: \.element) { index, tab in
+                Button(tab.title) { router.tab = tab }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+                    .disabled(store.phase != .signedIn)
+            }
         }
     }
 }

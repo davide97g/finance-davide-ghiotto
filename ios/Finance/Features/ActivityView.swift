@@ -15,7 +15,7 @@ struct ActivityView: View {
         let days = Dictionary(grouping: rows, by: \.date).sorted { $0.key > $1.key }
 
         VStack(spacing: 0) {
-            header
+            header(rows)
             List {
                 if rows.isEmpty {
                     Section {
@@ -75,12 +75,13 @@ struct ActivityView: View {
 
     // MARK: Header
 
-    private var header: some View {
+    private func header(_ rows: [Transaction]) -> some View {
         VStack(spacing: 14) {
-            HStack {
+            HStack(spacing: 8) {
                 Text("Activity").font(.app(30, .semibold)).tracking(-0.6)
                 Spacer()
                 if !isSearching { MonthSwitcher(compact: true) }
+                exportLink(rows)
             }
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.ink2)
@@ -115,6 +116,18 @@ struct ActivityView: View {
         .padding(.top, 8)
         .padding(.bottom, 4)
         .animation(.snappy, value: isSearching)
+    }
+
+    /// Shares exactly what the list shows, as a CSV.
+    private func exportLink(_ rows: [Transaction]) -> some View {
+        let name = isSearching ? "finance-search.csv" : CSVExport.fileName(month: router.month)
+        return ShareLink(item: CSVFile(name: name, transactions: rows, store: store),
+                         preview: SharePreview(name)) {
+            RoundIcon(symbol: "square.and.arrow.up", size: 40)
+        }
+        .disabled(rows.isEmpty)
+        .opacity(rows.isEmpty ? 0.4 : 1)
+        .accessibilityLabel("Export CSV")
     }
 
     private var categoryMenu: some View {

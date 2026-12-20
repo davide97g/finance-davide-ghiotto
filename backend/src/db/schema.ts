@@ -197,6 +197,8 @@ export const bankAccounts = pgTable("bank_accounts", {
 	/** Disabled accounts are kept but no longer synced. */
 	enabled: boolean("enabled").notNull().default(true),
 	balance: numeric("balance", { precision: 14, scale: 2 }),
+	/** `balance` in euros (ECB rate of the sync day); null while no rate is known. */
+	balanceEur: numeric("balance_eur", { precision: 14, scale: 2 }),
 	balanceAt: timestamp("balance_at", { withTimezone: true }),
 	lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
 	lastSyncError: text("last_sync_error"),
@@ -231,6 +233,11 @@ export const bankTransactions = pgTable(
 		/** Always positive; the sign lives in `type`. */
 		amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
 		currency: text("currency").notNull(),
+		/**
+		 * `amount` in euros: the bank's own EUR amount when it reports one, else
+		 * the ECB rate of the booking day. Null until a rate is known.
+		 */
+		amountEur: numeric("amount_eur", { precision: 12, scale: 2 }),
 		type: entryType("type").notNull(),
 		counterparty: text("counterparty"),
 		description: text("description").notNull().default(""),
@@ -238,6 +245,12 @@ export const bankTransactions = pgTable(
 		transactionId: text("transaction_id").references(() => transactions.id, {
 			onDelete: "set null",
 		}),
+		/**
+		 * How the transaction link was made: `import`, `manual`, `auto` (the
+		 * matcher), or `unlinked` once a person undid a link, so the matcher
+		 * leaves that movement alone.
+		 */
+		matchedBy: text("matched_by"),
 		raw: jsonb("raw").notNull(),
 		createdAt: timestamp("created_at", { withTimezone: true })
 			.notNull()
@@ -251,6 +264,29 @@ export const bankTransactions = pgTable(
 		index("bank_transactions_status_idx").on(table.status),
 		index("bank_transactions_date_idx").on(table.date),
 	],
+);
+
+/**
+ * One balance per account per day (the last sync of the day wins), written
+ * after each bank sync. The net worth chart reads its month-end values from
+ * here; months before the first snapshot are estimated (`lib/networth.ts`).
+ */
+export const balanceSnapshots = pgTable(
+	"balance_snapshots",
+	{
+		accountId: text("account_id")
+			.notNull()
+			.references(() => bankAccounts.id, { onDelete: "cascade" }),
+		date: date("date").notNull(),
+		balance: numeric("balance", { precision: 14, scale: 2 }).notNull(),
+		currency: text("currency"),
+		/** `balance` in euros; null while no rate is known (left out of totals). */
+		balanceEur: numeric("balance_eur", { precision: 14, scale: 2 }),
+		updatedAt: timestamp("updated_at", { withTimezone: true })
+			.notNull()
+			.defaultNow(),
+	},
+	(table) => [primaryKey({ columns: [table.accountId, table.date] })],
 );
 
 /** Singleton documents the app kept under Firestore's `settings` collection. */
@@ -275,3 +311,29 @@ export const statsCategoriesRelations = relations(
 		}),
 	}),
 );
+
+/**
+ * iPhones that accept push notifications. `prefs` is per device: which kinds
+ * it wants and the "large expense" threshold.
+ */
+export const pushDevices = pgTable("push_devices", {
+	token: text("token").primaryKey(),
+	uid: text("uid")
+		.notNull()
+		.references(() => users.id, { onDelete: "cascade" }),
+	/** `sandbox` for development builds, `production` for TestFlight/App Store. */
+	environment: text("environment").notNull(),
+	prefs: jsonb("prefs").notNull().default({}),
+	createdAt: timestamp("created_at", { withTimezone: true })
+		.notNull()
+		.defaultNow(),
+	updatedAt: timestamp("updated_at", { withTimezone: true })
+		.notNull()
+		.defaultNow(),
+});
+
+/** One row per notification already sent, so a timer never repeats one. */
+export const notificationsSent = pgTable("notifications_sent", {
+	key: text("key").primaryKey(),
+	sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+});

@@ -73,7 +73,7 @@ struct BankView: View {
 
     private func balanceCard(_ status: BankStatus?) -> some View {
         let selected = status?.accounts.first { $0.id == account }
-        let value = selected?.balance ?? status?.euroBalance ?? 0
+        let value = selected.map { $0.euros ?? $0.balance ?? 0 } ?? status?.euroBalance ?? 0
         let parts = Money.parts(value)
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -96,7 +96,16 @@ struct BankView: View {
             .contentTransition(.numericText())
             .animation(.snappy, value: value)
             if let selected, let currency = selected.currency, currency != "EUR" {
-                Text("Balance in \(currency)").font(.app(12, .medium)).foregroundStyle(Theme.ink3)
+                Group {
+                    if selected.euros != nil, let balance = selected.balance {
+                        Text("\(ForeignAmount(amount: balance, currency: currency).text) at today's ECB rate")
+                    } else {
+                        Text("Balance in \(currency)")
+                    }
+                }
+                .font(.app(12, .medium)).foregroundStyle(Theme.ink3)
+            } else if selected == nil, status?.accounts.contains(where: { $0.enabled && !$0.isEuro }) == true {
+                Text("Other currencies converted at the ECB rate").font(.app(12, .medium)).foregroundStyle(Theme.ink3)
             }
             if let error = (selected.map { [$0] } ?? status?.accounts ?? []).compactMap(\.lastSyncError).first {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -245,7 +254,7 @@ struct BankView: View {
             VStack(spacing: 0) {
                 ForEach(days, id: \.key) { day, rows in
                     DayHeader(date: DateFormatting.day(from: day) ?? .now,
-                              total: rows.filter(\.isEuro).map(\.signed).reduce(0, +))
+                              total: rows.filter { $0.eur != nil }.map(\.signed).reduce(0, +))
                         .padding(.horizontal, 4)
                     VStack(spacing: 0) {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { index, movement in
@@ -291,12 +300,12 @@ struct BankView: View {
                 }
                 Spacer(minLength: 6)
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(amountText(movement))
+                    Text(movement.amountText)
                         .font(.display(16, .semibold))
                         .foregroundStyle(movement.type == .earning ? Theme.income : Theme.ink)
                         .opacity(movement.status == .dismissed ? 0.45 : 1)
-                    if !movement.isEuro {
-                        Text(movement.currency).font(.app(11, .bold)).foregroundStyle(Theme.ink3)
+                    if let foreign = movement.foreignText {
+                        Text(foreign).font(.app(11, .semibold)).foregroundStyle(Theme.ink3)
                     }
                 }
             }
@@ -306,7 +315,15 @@ struct BankView: View {
                     detail("Account", movement.accountName ?? Bank.short(movement.aspspName))
                     if let iban = movement.iban { detail("IBAN", iban) }
                     detail("Booked", DateFormatting.day(from: movement.date).map { $0.formatted(date: .long, time: .omitted) } ?? movement.date)
-                    if !movement.isEuro { detail("Note", "In \(movement.currency), left out of the € totals") }
+                    if movement.eur == nil {
+                        detail("Note", "In \(movement.currency), no exchange rate yet: left out of the € totals")
+                    } else if let original = movement.original {
+                        detail("Paid", movement.isEuro ? "\(original.text), charged in €" : "\(original.text), at the ECB rate of the day")
+                    }
+                    if let entry = movement.transactionId.flatMap({ id in store.allTransactions.first { $0.id == id } }) {
+                        detail("Entry", "\(entry.description.isEmpty ? (store.category(entry.category)?.title ?? "—") : entry.description) · \(Money.format(entry.amount))")
+                    }
+                    if movement.status == .imported { matchLine(movement) }
                 }
                 .padding(.leading, 54)
                 .transition(.opacity.combined(with: .move(edge: .top)))
@@ -319,8 +336,37 @@ struct BankView: View {
             Haptics.select()
             withAnimation(.snappy) { expanded = open ? nil : movement.id }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: open ? .contain : .combine)
         .accessibilityHint(open ? "Hides details" : "Shows details")
+    }
+
+    /// How the movement got its transaction, and the way back for a link.
+    @ViewBuilder
+    private func matchLine(_ movement: BankMovement) -> some View {
+        let (text, symbol): (String, String) = switch movement.matchedBy {
+        case "auto": ("Matched automatically", "sparkles")
+        case "manual": ("Linked by you", "link")
+        default: ("Imported", "square.and.arrow.down")
+        }
+        HStack(spacing: 10) {
+            Label(text, systemImage: symbol).font(.app(12, .semibold)).foregroundStyle(Theme.ink2)
+            Spacer(minLength: 0)
+            if movement.canUnlink {
+                Button {
+                    withAnimation(.snappy) { bank.unlink(movement) }
+                } label: {
+                    Label("Unlink", systemImage: "arrow.uturn.backward")
+                        .font(.app(12, .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                        .background(Theme.well, in: Capsule())
+                }
+                .buttonStyle(.pressable)
+                .accessibilityHint("Puts it back in To review")
+            }
+        }
+        .padding(.top, 4)
     }
 
     @ViewBuilder
@@ -330,6 +376,9 @@ struct BankView: View {
             HStack(spacing: 4) {
                 Circle().fill(Color.named(category?.color) ?? Theme.ink3).frame(width: 6, height: 6)
                 Text(category?.title ?? "Imported")
+                if movement.matchedBy == "auto" {
+                    Image(systemName: "sparkles").font(.app(9, .bold)).accessibilityLabel("matched automatically")
+                }
             }
         case .new:
             Text("to review")
@@ -349,12 +398,6 @@ struct BankView: View {
             Text(value).foregroundStyle(Theme.ink2).textSelection(.enabled)
         }
         .font(.app(12, .medium))
-    }
-
-    private func amountText(_ movement: BankMovement) -> String {
-        if movement.isEuro { return Money.format(movement.signed, sign: true) }
-        let number = movement.amount.formatted(.number.precision(.fractionLength(2)))
-        return "\(movement.type == .expense ? "−" : "+")\(number)"
     }
 }
 
@@ -450,11 +493,14 @@ private struct InboxRow: View {
                         .font(.app(12, .medium)).foregroundStyle(Theme.ink3)
                 }
                 Spacer()
-                Text(movement.currency == "EUR"
-                     ? Money.format(movement.type == .expense ? -movement.amount : movement.amount, sign: true)
-                     : "\(movement.amount.formatted(.number.precision(.fractionLength(2)))) \(movement.currency)")
-                    .font(.display(16, .semibold))
-                    .foregroundStyle(movement.type == .earning ? Theme.income : Theme.ink)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(movement.amountText)
+                        .font(.display(16, .semibold))
+                        .foregroundStyle(movement.type == .earning ? Theme.income : Theme.ink)
+                    if let foreign = movement.foreignText {
+                        Text(foreign).font(.app(11, .semibold)).foregroundStyle(Theme.ink3)
+                    }
+                }
             }
             if !dismissed {
                 HStack(spacing: 8) {
@@ -515,14 +561,17 @@ private struct ImportSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(spacing: 6) {
-                        Text(Money.format(movement.type == .expense ? -movement.amount : movement.amount, sign: true))
+                        Text(movement.amountText)
                             .font(.display(40, .semibold))
                             .foregroundStyle(movement.type == .earning ? Theme.income : Theme.ink)
                         Text("\(Bank.short(movement.aspspName)) · \(DateFormatting.day(from: movement.date)?.formatted(date: .abbreviated, time: .omitted) ?? movement.date)")
                             .font(.app(13, .medium)).foregroundStyle(Theme.ink2)
-                        if movement.currency != "EUR" {
-                            Text("Booked in \(movement.currency): the amount is imported as is.")
+                        if movement.eur == nil {
+                            Text("Booked in \(movement.currency) with no exchange rate yet: the amount is imported as is.")
                                 .font(.app(12, .medium)).foregroundStyle(Theme.expense)
+                        } else if let original = movement.original {
+                            Text("Paid \(original.text), imported in euros")
+                                .font(.app(12, .medium)).foregroundStyle(Theme.ink3)
                         }
                     }
                     .frame(maxWidth: .infinity)

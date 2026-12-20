@@ -13,16 +13,18 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Bank as BankApi, type BankStatus } from "../api/bank";
 import { Page } from "../app/Shell";
-import { dayMedium } from "../components/Bank/format";
+import { dayMedium, foreignMoney } from "../components/Bank/format";
 import Inbox from "../components/Bank/Inbox";
 import { ConnectBank, connect, ManageSheet } from "../components/Bank/Manage";
 import Movements from "../components/Bank/Movements";
 import {
+	accountEuros,
 	accountLabel,
 	BankName,
 	consentWarnings,
 	errorText,
 	euroBalance,
+	isEuroAccount,
 	lastSync,
 	loadBankStatus,
 	relative,
@@ -250,6 +252,7 @@ export default function Bank() {
 									account={account}
 									query={query}
 									version={version}
+									onChanged={() => void loadBankStatus()}
 								/>
 							</>
 						) : (
@@ -281,7 +284,9 @@ function BalanceCard({
 	account: string | null;
 }) {
 	const selected = status.accounts.find((a) => a.id === account);
-	const value = selected?.balance ?? euroBalance(status);
+	const value = selected
+		? (accountEuros(selected) ?? selected.balance ?? 0)
+		: euroBalance(status);
 	const { whole, cents } = Money.parts(value);
 	const synced = lastSync(status);
 	const syncError = (selected ? [selected] : status.accounts).find(
@@ -311,10 +316,19 @@ function BalanceCard({
 					,{cents}
 				</span>
 			</p>
-			{selected?.currency && selected.currency !== "EUR" && (
+			{selected?.currency && selected.currency !== "EUR" ? (
 				<p className="text-[12px] font-medium text-ink-3">
-					Balance in {selected.currency}
+					{accountEuros(selected) !== null && selected.balance !== null
+						? `${foreignMoney(selected.balance, selected.currency)} at today's ECB rate`
+						: `Balance in ${selected.currency}`}
 				</p>
+			) : (
+				!selected &&
+				status.accounts.some((a) => a.enabled && !isEuroAccount(a)) && (
+					<p className="text-[12px] font-medium text-ink-3">
+						Other currencies converted at the ECB rate
+					</p>
+				)
 			)}
 			{syncError && (
 				<p className="flex items-start gap-1.5 text-[12px] font-medium text-expense">

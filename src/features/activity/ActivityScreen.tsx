@@ -12,6 +12,7 @@ import { Page } from "../../app/Shell";
 import { cn } from "../../lib/utils";
 import type { Category } from "../../models/category";
 import type { Transaction } from "../../models/transaction";
+import { csvFileName } from "../../services/export";
 import { useCategoryStore } from "../../stores/category";
 import { useCategoryUsageStore } from "../../stores/categoryUsage";
 import { deleteTransaction, ensureYear, useLedger } from "../../stores/ledger";
@@ -29,6 +30,7 @@ import {
 } from "../../ui/format";
 import { Chip, categoryColor, DayHeader, EmptyState } from "../../ui/kit";
 import MonthSwitcher from "../../ui/MonthSwitcher";
+import ExportButton from "../export/ExportButton";
 import SwipeRow from "./SwipeRow";
 
 type Kind = "expense" | "earning";
@@ -156,9 +158,17 @@ export default function ActivityScreen() {
 					<h1 className="text-[30px] font-semibold tracking-[-0.6px] text-ink">
 						Activity
 					</h1>
-					{!isSearching && (
-						<MonthSwitcher compact className="animate-fade-in" />
-					)}
+					<div className="flex items-center gap-2">
+						{!isSearching && (
+							<MonthSwitcher compact className="animate-fade-in" />
+						)}
+						<ExportButton
+							rows={rows}
+							filename={
+								isSearching ? "finance-search.csv" : csvFileName.month(month)
+							}
+						/>
+					</div>
 				</div>
 
 				<label className="flex h-12 items-center gap-2.5 rounded-full bg-surface px-4 text-[16px] focus-within:ring-2 focus-within:ring-line">

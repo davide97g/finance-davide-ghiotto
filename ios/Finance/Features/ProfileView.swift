@@ -126,6 +126,12 @@ struct ProfileView: View {
                     linkRow("repeat", "Recurring", detail: nil) { RecurringView() }
                 }
 
+                group {
+                    linkRow("bell", "Notifications", detail: nil) { NotificationsView() }
+                    divider
+                    linkRow("creditcard", "Log Apple Pay payments", detail: nil) { CardSetupView() }
+                }
+
                 Button { confirmLogout = true } label: {
                     Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
                         .font(.app(16, .semibold))
@@ -145,6 +151,8 @@ struct ProfileView: View {
             switch debugManage {
             case "tags": TagsView()
             case "recurring": RecurringView()
+            case "cards": CardSetupView()
+            case "notifications": NotificationsView()
             default: CategoriesView()
             }
         }

@@ -1,4 +1,13 @@
-import { ChevronLeft, ChevronRight, Inbox, Loader2 } from "lucide-react";
+import {
+	ChevronLeft,
+	ChevronRight,
+	Download,
+	Inbox,
+	Link2,
+	Loader2,
+	RotateCcw,
+	Sparkles,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bank, type MovementsPage } from "../../api/bank";
 import { onCollectionChange } from "../../api/realtime";
@@ -6,7 +15,8 @@ import { BankName, errorText, last4 } from "../../features/bank/store";
 import { cn } from "../../lib/utils";
 import type { Category } from "../../models/category";
 import { useCategoryStore } from "../../stores/category";
-import { haptic } from "../../stores/toast";
+import { useLedger } from "../../stores/ledger";
+import { haptic, toast } from "../../stores/toast";
 import {
 	categoryEmoji,
 	categoryTitle,
@@ -17,7 +27,15 @@ import {
 	tint,
 } from "../../ui/format";
 import { categoryColor, DayHeader, EmptyState } from "../../ui/kit";
-import { amountText, dayLong, isEuro, payee, signedAmount } from "./format";
+import {
+	amountText,
+	dayLong,
+	eur,
+	foreignText,
+	isEuro,
+	payee,
+	signedAmount,
+} from "./format";
 
 type Movement = MovementsPage["movements"][number];
 
@@ -31,6 +49,7 @@ export default function Movements({
 	account,
 	query,
 	version,
+	onChanged,
 }: {
 	month: MonthKey;
 	onMonth: (month: MonthKey) => void;
@@ -38,6 +57,8 @@ export default function Movements({
 	query: string;
 	/** Bumped by the page after its own writes (the change feed skips them). */
 	version: number;
+	/** After an unlink: the page re-reads the status (inbox count). */
+	onChanged?: () => void;
 }) {
 	const [q, setQ] = useState(query.trim());
 	const [page, setPage] = useState<MovementsPage | null>(null);
@@ -98,9 +119,41 @@ export default function Movements({
 			.map(([date, rows]) => ({
 				date,
 				rows,
-				total: rows.filter(isEuro).reduce((s, m) => s + signedAmount(m), 0),
+				total: rows
+					.filter((m) => eur(m) !== null)
+					.reduce((s, m) => s + signedAmount(m), 0),
 			}));
 	}, [page]);
+
+	const unlink = async (m: Movement) => {
+		haptic(10);
+		// At once, like the phone; the server's answer only confirms it.
+		setPage((p) =>
+			p
+				? {
+						...p,
+						movements: p.movements.map((x) =>
+							x.id === m.id
+								? {
+										...x,
+										status: "new",
+										transactionId: null,
+										category: null,
+										matchedBy: "unlinked",
+									}
+								: x,
+						),
+					}
+				: p,
+		);
+		try {
+			await Bank.unlink(m.id);
+			onChanged?.();
+		} catch (err) {
+			toast.error(errorText(err));
+			void load();
+		}
+	};
 
 	const atCurrent = Month.compare(month, Month.current()) >= 0;
 	const shown = page;
@@ -164,6 +217,7 @@ export default function Movements({
 												haptic(4);
 												setExpanded(expanded === m.id ? null : m.id);
 											}}
+											onUnlink={() => void unlink(m)}
 										/>
 									</div>
 								))}
@@ -235,13 +289,23 @@ function Row({
 	category,
 	open,
 	onToggle,
+	onUnlink,
 }: {
 	movement: Movement;
 	category?: Category;
 	open: boolean;
 	onToggle: () => void;
+	onUnlink: () => void;
 }) {
 	const color = BankName.color(m.aspspName);
+	const foreign = foreignText(m);
+	const entry = useLedger((s) =>
+		open && m.transactionId
+			? Object.values(s.byYear)
+					.flat()
+					.find((t) => t.id === m.transactionId)
+			: undefined,
+	);
 	const emoji = categoryEmoji(category);
 	const tail = last4(m.iban);
 	return (
@@ -287,9 +351,9 @@ function Row({
 					>
 						{amountText(m)}
 					</span>
-					{!isEuro(m) && (
-						<span className="text-[11px] font-bold text-ink-3">
-							{m.currency}
+					{foreign && (
+						<span className="text-[11px] font-semibold text-ink-3">
+							{foreign}
 						</span>
 					)}
 				</span>
@@ -303,13 +367,66 @@ function Row({
 					/>
 					{m.iban && <Detail title="IBAN" value={m.iban} />}
 					<Detail title="Booked" value={dayLong(m.date)} />
-					{!isEuro(m) && (
+					{eur(m) === null ? (
 						<Detail
 							title="Note"
-							value={`In ${m.currency}, left out of the € totals`}
+							value={`In ${m.currency}, no exchange rate yet: left out of the € totals`}
+						/>
+					) : (
+						m.original && (
+							<Detail
+								title="Paid"
+								value={`${foreignText(m)}, ${isEuro(m) ? "charged in €" : "at the ECB rate of the day"}`}
+							/>
+						)
+					)}
+					{entry && (
+						<Detail
+							title="Entry"
+							value={`${entry.description || "—"} · ${Money.format(entry.amount)}`}
 						/>
 					)}
+					{m.status === "imported" && (
+						<MatchLine movement={m} onUnlink={onUnlink} />
+					)}
 				</div>
+			)}
+		</div>
+	);
+}
+
+/** How the movement got its transaction, and the way back for a link. */
+function MatchLine({
+	movement: m,
+	onUnlink,
+}: {
+	movement: Movement;
+	onUnlink: () => void;
+}) {
+	const [Icon, text] =
+		m.matchedBy === "auto"
+			? [Sparkles, "Matched automatically"]
+			: m.matchedBy === "manual"
+				? [Link2, "Linked by you"]
+				: [Download, "Imported"];
+	const canUnlink =
+		!!m.transactionId && (m.matchedBy === "auto" || m.matchedBy === "manual");
+	return (
+		<div className="flex items-center gap-2.5 pt-1">
+			<span className="flex min-w-0 flex-1 items-center gap-1.5 font-semibold text-ink-2">
+				<Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={2.4} />
+				{text}
+			</span>
+			{canUnlink && (
+				<button
+					type="button"
+					onClick={onUnlink}
+					title="Puts it back in To review"
+					className="pressable flex h-[30px] shrink-0 items-center gap-1.5 rounded-full bg-well px-3 font-semibold text-ink"
+				>
+					<RotateCcw className="h-3.5 w-3.5" strokeWidth={2.6} />
+					Unlink
+				</button>
 			)}
 		</div>
 	);
@@ -345,6 +462,13 @@ function StatusBadge({
 				<span className="truncate">
 					{category ? categoryTitle(category) : "Imported"}
 				</span>
+				{movement.matchedBy === "auto" && (
+					<Sparkles
+						className="h-2.5 w-2.5 shrink-0"
+						strokeWidth={2.8}
+						aria-label="matched automatically"
+					/>
+				)}
 			</span>
 		);
 	if (movement.status === "dismissed") return <span>dismissed</span>;

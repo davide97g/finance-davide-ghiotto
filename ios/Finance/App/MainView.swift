@@ -3,29 +3,42 @@ import SwiftUI
 struct MainView: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         @Bindable var router = router
-        TabView(selection: $router.tab) {
-            HomeView().tag(Tab.home).toolbar(.hidden, for: .tabBar)
-            ActivityView().tag(Tab.activity).toolbar(.hidden, for: .tabBar)
-            StatsView().tag(Tab.stats).toolbar(.hidden, for: .tabBar)
-            ListsView().tag(Tab.lists).toolbar(.hidden, for: .tabBar)
+        Group {
+            // iPad full screen (and wide split views): sidebar. iPhone, and iPad
+            // in a narrow window: the floating tab bar.
+            if sizeClass == .regular {
+                SidebarLayout()
+            } else {
+                TabView(selection: $router.tab) {
+                    HomeView().tag(Tab.home).toolbar(.hidden, for: .tabBar)
+                    ActivityView().tag(Tab.activity).toolbar(.hidden, for: .tabBar)
+                    StatsView().tag(Tab.stats).toolbar(.hidden, for: .tabBar)
+                    ListsView().tag(Tab.lists).toolbar(.hidden, for: .tabBar)
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) { TabBar() }
+                .ignoresSafeArea(.keyboard, edges: .bottom)
+            }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { TabBar() }
-        .ignoresSafeArea(.keyboard, edges: .bottom)
+        // `.form` only matters on iPad; an iPhone sheet is always full width.
         .sheet(item: $router.composer) { composer in
             ComposerView(composer: composer)
                 .presentationDragIndicator(.hidden)
                 .presentationCornerRadius(34)
+                .presentationSizing(.form)
         }
         .sheet(isPresented: $router.showProfile) {
             NavigationStack { ProfileView() }
                 .presentationCornerRadius(34)
+                .presentationSizing(.form)
         }
         .sheet(isPresented: $router.showBank) {
             NavigationStack { BankView() }
                 .presentationCornerRadius(34)
+                .presentationSizing(.page)
         }
         .sheet(isPresented: $router.showBudgets) {
             NavigationStack {
@@ -37,8 +50,170 @@ struct MainView: View {
                     }
             }
             .presentationCornerRadius(34)
+            .presentationSizing(.form)
         }
         .task(id: router.month) { await store.ensure(router.month) }
+    }
+}
+
+extension Tab: CaseIterable {
+    static let allCases: [Tab] = [.home, .activity, .stats, .lists]
+
+    var title: String {
+        switch self {
+        case .home: "Home"
+        case .activity: "Activity"
+        case .stats: "Stats"
+        case .lists: "Lists"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .home: "house"
+        case .activity: "list.bullet.rectangle.portrait"
+        case .stats: "chart.pie"
+        case .lists: "checklist"
+        }
+    }
+}
+
+// MARK: iPad
+
+/// Regular width: a sidebar with the four sections, the section on the right.
+/// The tabs stay in a TabView (bar hidden) so each keeps its scroll position
+/// and filters, as on iPhone. "+" lives in the toolbar, ⌘N in the commands.
+private struct SidebarLayout: View {
+    @Environment(Router.self) private var router
+
+    var body: some View {
+        @Bindable var router = router
+        NavigationSplitView {
+            Sidebar()
+                .navigationSplitViewColumnWidth(min: 240, ideal: 270, max: 320)
+        } detail: {
+            NavigationStack {
+                TabView(selection: $router.tab) {
+                    HomeView().readableWidth(1080).tag(Tab.home).toolbar(.hidden, for: .tabBar)
+                    ActivityView().readableWidth(720).tag(Tab.activity).toolbar(.hidden, for: .tabBar)
+                    StatsView().readableWidth(720).tag(Tab.stats).toolbar(.hidden, for: .tabBar)
+                    ListsView().readableWidth(720).tag(Tab.lists).toolbar(.hidden, for: .tabBar)
+                }
+                .background(Theme.canvas)
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) { AddToolbarButton() }
+                }
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+    }
+}
+
+private struct Sidebar: View {
+    @Environment(Router.self) private var router
+
+    var body: some View {
+        List(selection: Binding<Tab?>(get: { router.tab }, set: { if let tab = $0 { router.tab = tab } })) {
+            Section {
+                ForEach(Tab.allCases, id: \.self) { tab in
+                    Label(tab.title, systemImage: tab.symbol).tag(tab)
+                }
+            }
+            Section("More") {
+                Button { router.showBudgets = true } label: { Label("Budgets", systemImage: "gauge.with.dots.needle.33percent") }
+                Button { router.showBank = true } label: { Label("Bank", systemImage: "building.columns") }
+                Button { router.showProfile = true } label: { Label("Profile", systemImage: "person.crop.circle") }
+            }
+            .foregroundStyle(Theme.ink)
+        }
+        .listStyle(.sidebar)
+        .font(.app(16, .medium))
+        .scrollContentBackground(.hidden)
+        .background(Theme.surface)
+        .navigationTitle("Finance")
+        .safeAreaInset(edge: .bottom) {
+            Button { router.composer = Composer(type: .expense) } label: {
+                Label("New transaction", systemImage: "plus")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .padding(16)
+        }
+    }
+}
+
+/// The iPad "+": tap for an expense, hold for the menu with income.
+private struct AddToolbarButton: View {
+    @Environment(Router.self) private var router
+
+    var body: some View {
+        Menu {
+            Button { router.composer = Composer(type: .expense) } label: { Label("New expense", systemImage: "arrow.up.right") }
+            Button { router.composer = Composer(type: .earning) } label: { Label("New income", systemImage: "arrow.down.left") }
+        } label: {
+            Image(systemName: "plus")
+                .font(.app(17, .bold))
+                .foregroundStyle(Theme.onLime)
+                .frame(width: 36, height: 36)
+                .background(Theme.lime, in: Circle())
+        } primaryAction: {
+            Haptics.tap()
+            router.composer = Composer(type: .expense)
+        }
+        .accessibilityLabel("Add transaction")
+    }
+}
+
+/// iPhone: one column. iPad: two side by side once each gets ≥ 360pt (so
+/// not in portrait with the sidebar open), top aligned.
+struct AdaptiveColumns<Leading: View, Trailing: View>: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var width: CGFloat = 0
+    var spacing: CGFloat
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        if sizeClass == .regular {
+            Group {
+                if width >= 720 + spacing {
+                    HStack(alignment: .top, spacing: spacing) {
+                        VStack(spacing: spacing) { leading }.frame(maxWidth: .infinity)
+                        VStack(spacing: spacing) { trailing }.frame(maxWidth: .infinity)
+                    }
+                } else {
+                    VStack(spacing: spacing) {
+                        leading
+                        trailing
+                    }
+                    .frame(maxWidth: 720)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        } else {
+            VStack(spacing: spacing) {
+                leading
+                trailing
+            }
+        }
+    }
+}
+
+extension View {
+    /// Centers content in a column at most `width` wide, through the safe
+    /// area, so scroll views still scroll (and lists still swipe) edge to edge.
+    func readableWidth(_ width: CGFloat) -> some View { modifier(ReadableWidth(maxWidth: width)) }
+}
+
+private struct ReadableWidth: ViewModifier {
+    let maxWidth: CGFloat
+    @State private var available: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaPadding(.horizontal, max(0, (available - maxWidth) / 2))
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0 }
     }
 }
 

@@ -22,7 +22,7 @@ import { cn } from "../../lib/utils";
 import { useCategoryStore } from "../../stores/category";
 import { useTagStore } from "../../stores/tag";
 import { haptic, toast } from "../../stores/toast";
-import { categoryEmoji, categoryTitle, Money, tint } from "../../ui/format";
+import { categoryEmoji, categoryTitle, tint } from "../../ui/format";
 import {
 	CategoryAvatar,
 	EmptyState,
@@ -31,7 +31,14 @@ import {
 	Segmented,
 } from "../../ui/kit";
 import { Sheet } from "../../ui/Sheet";
-import { dayMedium, dayShort, payee, plainAmount } from "./format";
+import {
+	amountText,
+	dayMedium,
+	dayShort,
+	eur,
+	foreignText,
+	payee,
+} from "./format";
 
 /**
  * The inbox of BankView.swift (`InboxView`): new bank movements to import,
@@ -224,15 +231,20 @@ function InboxRow({
 						{BankName.short(m.aspspName)} · {dayShort(m.date)}
 					</span>
 				</span>
-				<span
-					className={cn(
-						"num shrink-0 text-[16px] font-semibold",
-						m.type === "earning" ? "text-income" : "text-ink",
+				<span className="flex shrink-0 flex-col items-end gap-0.5">
+					<span
+						className={cn(
+							"num text-[16px] font-semibold",
+							m.type === "earning" ? "text-income" : "text-ink",
+						)}
+					>
+						{amountText(m)}
+					</span>
+					{foreignText(m) && (
+						<span className="text-[11px] font-semibold text-ink-3">
+							{foreignText(m)}
+						</span>
 					)}
-				>
-					{m.currency === "EUR"
-						? Money.format(m.type === "expense" ? -m.amount : m.amount, true)
-						: `${plainAmount(m.amount)} ${m.currency}`}
 				</span>
 			</div>
 			<div className="mt-3 flex items-center gap-2">
@@ -390,15 +402,22 @@ function ImportForm({
 							m.type === "earning" ? "text-income" : "text-ink",
 						)}
 					>
-						{Money.format(m.type === "expense" ? -m.amount : m.amount, true)}
+						{amountText(m)}
 					</p>
 					<p className="text-[13px] font-medium text-ink-2">
 						{BankName.short(m.aspspName)} · {dayMedium(m.date)}
 					</p>
-					{m.currency !== "EUR" && (
+					{eur(m) === null ? (
 						<p className="text-[12px] font-medium text-expense">
-							Booked in {m.currency}: the amount is imported as is.
+							Booked in {m.currency} with no exchange rate yet: the amount is
+							imported as is.
 						</p>
+					) : (
+						m.original && (
+							<p className="text-[12px] font-medium text-ink-3">
+								Paid {foreignText(m)}, imported in euros
+							</p>
+						)
 					)}
 				</div>
 

@@ -182,6 +182,21 @@ const bankAccounts = [
 		lastSyncAt: null,
 		lastSyncError: null,
 	},
+	// A USD pocket: its balance counts in euros at the ECB rate.
+	{
+		id: "a4",
+		sessionId: "s2",
+		aspspName: "Revolut",
+		name: "USD",
+		iban: "LT123250012345678902",
+		currency: "USD",
+		enabled: true,
+		balance: 250,
+		balanceEur: 238.1,
+		balanceAt: null,
+		lastSyncAt: null,
+		lastSyncError: null,
+	},
 ];
 const bankSessions = [
 	["s1", "Intesa Sanpaolo", "IT", 120],
@@ -217,6 +232,8 @@ let movements = [
 		null,
 	],
 	["m2", "a2", 0, 13.99, "expense", "Netflix", "Netflix.com", "imported", "c8"],
+	["m8", "a2", 2, 11.1, "expense", "Amazon US", "Card payment", "new", null],
+	["m7", "a4", 5, 18, "expense", "Steam", "Card payment", "new", null],
 	[
 		"m3",
 		"a1",
@@ -264,6 +281,7 @@ let movements = [
 		category,
 	]) => {
 		const account = bankAccounts.find((a) => a.id === accountId);
+		const usd = accountId === "a4";
 		return {
 			id: id as string,
 			accountId: accountId as string,
@@ -272,18 +290,70 @@ let movements = [
 			iban: account?.iban ?? null,
 			date: dayAgo(ago as number),
 			amount: amount as number,
-			currency: "EUR",
+			currency: usd ? "USD" : "EUR",
+			amountEur: usd ? 17.14 : (amount as number),
+			// A card payment abroad on a euro account, and the USD pocket.
+			original:
+				id === "m8"
+					? { amount: 12, currency: "USD" }
+					: usd
+						? { amount: amount as number, currency: "USD" }
+						: null,
 			type: type as string,
 			counterparty: counterparty as string | null,
 			description: description as string,
 			status: status as string,
 			transactionId: category ? "x" : null,
+			matchedBy: (id === "m2" ? "auto" : category ? "import" : null) as
+				| string
+				| null,
 			category: category as string | null,
 		};
 	},
 );
 
 const json = <T>(value: T) => JSON.parse(JSON.stringify(value)) as T;
+
+let goal: Record<string, unknown> = {
+	amount: 40000,
+	date: `${today.getFullYear() + 1}-12-31`,
+	label: "House deposit",
+};
+
+/** Months ending at today's bank total; the last four read from snapshots. */
+function demoNetWorth(count: number) {
+	const current = bankAccounts
+		.filter((a) => a.enabled)
+		.reduce((sum, a) => {
+			const eur = (a as { balanceEur?: number | null }).balanceEur;
+			return sum + (eur ?? (a.currency === "EUR" ? a.balance : 0));
+		}, 0);
+	let s = 11;
+	const r = () => {
+		s = (s * 16807) % 2147483647;
+		return (s - 1) / 2147483646;
+	};
+	const points: { month: string; value: number; estimated: boolean }[] = [];
+	let value = current;
+	for (let back = 0; back < count; back++) {
+		const d = new Date(today.getFullYear(), today.getMonth() - back, 1);
+		points.unshift({
+			month: `${d.getFullYear()}-${pad(d.getMonth() + 1)}`,
+			value: Math.round(value * 100) / 100,
+			estimated: back > 3,
+		});
+		value -= 780 + (r() * 1350 - 650);
+		if (back === 7) value += 2400; // a summer holiday dip, walking back
+	}
+	return {
+		source: "bank",
+		asOf: dayAgo(0),
+		current: Math.round(current * 100) / 100,
+		accounts: bankAccounts.filter((a) => a.enabled).length,
+		since: points[Math.max(points.length - 4, 0)].month,
+		points,
+	};
+}
 
 /** Answers one API call. Unknown routes resolve to `{}`. */
 export async function demoRequest(
@@ -351,7 +421,12 @@ export async function demoRequest(
 			counts: { c1: 40, c2: 22, c5: 12, c4: 10, c3: 6, e1: 12 },
 			lastRefreshed: new Date().toISOString(),
 		};
+	if (path === "/settings/goal") {
+		if (method === "PUT") goal = b as typeof goal;
+		return json(goal);
+	}
 	if (path.startsWith("/settings")) return null;
+	if (path === "/networth") return demoNetWorth(Number(q.get("months") ?? 12));
 
 	for (const [name, list, setList] of [
 		["groceries", () => groceries, (v: typeof groceries) => (groceries = v)],
@@ -397,7 +472,7 @@ export async function demoRequest(
 				(!q.get("account") || m.accountId === q.get("account")),
 		);
 		const total = (type: string) =>
-			rows.filter((m) => m.type === type).reduce((s, m) => s + m.amount, 0);
+			rows.filter((m) => m.type === type).reduce((s, m) => s + m.amountEur, 0);
 		return {
 			month,
 			totals: { in: total("earning"), out: total("expense") },
@@ -412,11 +487,31 @@ export async function demoRequest(
 				suggestedCategory: m.id === "m1" ? "c1" : m.id === "m4" ? "c2" : null,
 				match: null,
 			}));
+	const unlink = path.match(/^\/bank\/transactions\/(.+)\/unlink$/);
+	if (unlink) {
+		movements = movements.map((m) =>
+			m.id === unlink[1]
+				? {
+						...m,
+						status: "new",
+						transactionId: null,
+						category: null,
+						matchedBy: "unlinked",
+					}
+				: m,
+		);
+		return { ok: true };
+	}
 	const imp = path.match(/^\/bank\/transactions\/(.+)\/(import|link)$/);
 	if (imp) {
 		movements = movements.map((m) =>
 			m.id === imp[1]
-				? { ...m, status: "imported", category: String(b.category ?? "") }
+				? {
+						...m,
+						status: "imported",
+						category: String(b.category ?? ""),
+						matchedBy: imp[2] === "link" ? "manual" : "import",
+					}
 				: m,
 		);
 		return imp[2] === "link"

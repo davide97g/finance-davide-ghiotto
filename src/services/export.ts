@@ -1,84 +1,104 @@
 import type { Category } from "../models/category";
-import type { Stats } from "../models/stats";
-import { MONTHS } from "./utils";
-
-/** Header of the aggregated CSV, in column order. */
-const CSV_HEADER = [
-	"year",
-	"month",
-	"month_number",
-	"period",
-	"type",
-	"category",
-	"amount",
-];
-
-const escapeCell = (value: string | number) => {
-	const cell = `${value}`;
-	return /[",\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell;
-};
-
-export const toCsv = (rows: (string | number)[][]) =>
-	rows.map((row) => row.map(escapeCell).join(",")).join("\n");
+import type { Tag } from "../models/tag";
+import type { Transaction } from "../models/transaction";
+import { CategoryName, type MonthKey } from "../ui/format";
 
 /**
- * Flattens frozen stats into one tidy row per month/type/category, which is the
- * finest aggregation the stats collection holds (no single transactions).
+ * Transactions as a spreadsheet file, same format as the iOS export
+ * (`ios/Finance/Core/CSV.swift`). RFC 4180: comma separated, CRLF line ends,
+ * fields quoted when they hold a comma, quote or line break. Amounts are
+ * signed with a dot decimal (`-12.50`), which every spreadsheet parses
+ * whatever its locale; the UTF-8 BOM makes Excel read accents and emoji.
  */
-export const buildStatsCsvRows = (stats: Stats[], categories: Category[]) => {
-	const categoryName = (id: string) =>
-		categories.find((c) => c.id === id)?.name || "Unknown";
+export const CSV_HEADER = [
+	"date",
+	"description",
+	"category",
+	"type",
+	"amount",
+	"tag",
+	"recurring",
+];
+const BOM = "\uFEFF";
 
-	const rows = stats.flatMap((monthStats) => {
-		const monthNumber = MONTHS.indexOf(monthStats.month) + 1;
-		const period =
-			monthNumber > 0
-				? `${monthStats.year}-${`${monthNumber}`.padStart(2, "0")}`
-				: monthStats.year;
-		return monthStats.categorySummary.map((summary) => ({
-			year: monthStats.year,
-			month: monthStats.month,
-			monthNumber,
-			period,
-			type: monthStats.type,
-			category: categoryName(summary.categoryId),
-			amount: Math.round(summary.total * 100) / 100,
-		}));
-	});
-
-	rows.sort(
-		(a, b) =>
-			a.year.localeCompare(b.year) ||
-			a.monthNumber - b.monthNumber ||
-			a.type.localeCompare(b.type) ||
-			b.amount - a.amount,
-	);
-
-	return [
-		CSV_HEADER,
-		...rows.map((r) => [
-			r.year,
-			r.month,
-			r.monthNumber,
-			r.period,
-			r.type,
-			r.category,
-			r.amount,
-		]),
-	];
+/** `-12.5` → `-12.50`; never a thousands separator or a comma decimal. */
+export const csvAmount = (value: number) => {
+	// Halves away from zero, like Swift's `rounded()` in the iOS export.
+	const cents = Math.sign(value) * Math.round(Math.abs(value) * 100);
+	return (cents === 0 ? 0 : cents / 100).toFixed(2);
 };
 
-export const downloadCsv = (filename: string, content: string) => {
-	// BOM so Excel opens accented category names correctly.
-	const blob = new Blob([`﻿${content}`], {
-		type: "text/csv;charset=utf-8;",
-	});
-	const url = URL.createObjectURL(blob);
+/**
+ * Free text (descriptions come from banks too): a leading `= + - @` would run
+ * as a formula in Excel, so it gets an apostrophe (OWASP CSV injection).
+ */
+const neutralize = (value: string) =>
+	/^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+
+const quote = (field: string) =>
+	/[",\r\n]/.test(field) ? `"${field.replace(/"/g, '""')}"` : field;
+
+/** Oldest first, the order a spreadsheet reads best. */
+export function buildTransactionsCsv(
+	transactions: Transaction[],
+	categories: Pick<Category, "id" | "name">[],
+	tags: Pick<Tag, "id" | "name">[],
+) {
+	const categoryName = new Map(categories.map((c) => [c.id, c.name]));
+	const tagName = new Map(tags.map((t) => [t.id, t.name]));
+	const sorted = [...transactions].sort((a, b) =>
+		a.date !== b.date
+			? a.date.localeCompare(b.date)
+			: (a.createdAt ?? 0) - (b.createdAt ?? 0),
+	);
+	const lines = [CSV_HEADER.join(",")];
+	for (const t of sorted) {
+		const category = categoryName.get(t.category);
+		lines.push(
+			[
+				t.date.slice(0, 10),
+				neutralize(t.description),
+				neutralize(category ? CategoryName.title(category) : ""),
+				t.type === "expense" ? "expense" : "income",
+				csvAmount(t.type === "expense" ? -t.amount : t.amount),
+				neutralize((t.tag && tagName.get(t.tag)) || ""),
+				t.recurringId ? "yes" : "no",
+			]
+				.map(quote)
+				.join(","),
+		);
+	}
+	return `${BOM}${lines.join("\r\n")}\r\n`;
+}
+
+export const csvFileName = {
+	month: (m: MonthKey) =>
+		`finance-${m.year}-${String(m.month).padStart(2, "0")}.csv`,
+	year: (year: number) => `finance-${year}.csv`,
+};
+
+/**
+ * Phones get the share sheet (Files, Mail, Drive…), like the iOS app; desktop
+ * browsers download the file.
+ */
+export async function shareOrDownloadCsv(filename: string, content: string) {
+	const file = new File([content], filename, { type: "text/csv" });
+	const touch = window.matchMedia?.("(pointer: coarse)").matches;
+	if (touch && navigator.canShare?.({ files: [file] })) {
+		try {
+			await navigator.share({ files: [file], title: filename });
+			return;
+		} catch (error) {
+			// Closing the sheet is not an error; anything else falls back.
+			if ((error as DOMException)?.name === "AbortError") return;
+		}
+	}
+	const url = URL.createObjectURL(file);
 	const link = document.createElement("a");
 	link.href = url;
 	link.download = filename;
 	document.body.appendChild(link);
 	link.click();
-	document.body.removeChild(link);
-	URL.revokeObjectURL(url);
-};
+	link.remove();
+	setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

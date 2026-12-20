@@ -31,6 +31,7 @@ import {
 	transactions,
 } from "../db/schema";
 import { daysBefore, monthName } from "../lib/bank-map";
+import { lockLinks } from "../lib/bank-match";
 import { saveSession, syncBanks } from "../lib/bank-sync";
 import {
 	type Aspsp,
@@ -39,6 +40,7 @@ import {
 	isConfigured,
 	type PsuContext,
 } from "../lib/enablebanking";
+import { originalAmount } from "../lib/fx";
 import { newId } from "../lib/id";
 import { publish } from "../lib/realtime";
 import { toTransaction } from "../lib/serialize";
@@ -71,6 +73,25 @@ const psuFrom = (header: (name: string) => string | undefined): PsuContext => ({
 		header("X-Forwarded-For")?.split(",")[0].trim() ??
 		header("X-Real-IP"),
 	userAgent: header("User-Agent"),
+});
+
+type Movement = typeof bankTransactions.$inferSelect;
+
+/** Euros for totals and matching; null while a foreign rate is unknown. */
+const eurOf = (tx: Movement) =>
+	tx.amountEur !== null
+		? Number(tx.amountEur)
+		: tx.currency === "EUR"
+			? Number(tx.amount)
+			: null;
+
+/** Amount fields every movement payload carries. */
+const amounts = (tx: Movement) => ({
+	amount: Number(tx.amount),
+	currency: tx.currency,
+	amountEur: eurOf(tx),
+	/** What was paid in another currency ("$12.00"), when it was. */
+	original: originalAmount(tx),
 });
 
 const failure = (error: unknown) => {
@@ -114,6 +135,12 @@ bankRoutes.get("/status", async (c) => {
 			currency: a.currency,
 			enabled: a.enabled,
 			balance: a.balance === null ? null : Number(a.balance),
+			balanceEur:
+				a.balanceEur !== null
+					? Number(a.balanceEur)
+					: a.balance !== null && (a.currency ?? "EUR") === "EUR"
+						? Number(a.balance)
+						: null,
 			balanceAt: a.balanceAt?.toISOString() ?? null,
 			lastSyncAt: a.lastSyncAt?.toISOString() ?? null,
 			lastSyncError: a.lastSyncError,
@@ -337,7 +364,12 @@ bankRoutes.get("/transactions", async (c) => {
 			let best: (typeof candidates)[number] | undefined;
 			for (const candidate of candidates) {
 				if (taken.has(candidate.id)) continue;
-				if (candidate.type !== tx.type || candidate.amount !== tx.amount)
+				const eur = eurOf(tx);
+				if (
+					candidate.type !== tx.type ||
+					eur === null ||
+					Math.round(Number(candidate.amount) * 100) !== Math.round(eur * 100)
+				)
 					continue;
 				const distance = Math.abs(day(candidate.date) - day(tx.date));
 				if (distance > MATCH_WINDOW_DAYS) continue;
@@ -358,13 +390,13 @@ bankRoutes.get("/transactions", async (c) => {
 			aspspName,
 			accountName,
 			date: tx.date,
-			amount: Number(tx.amount),
-			currency: tx.currency,
+			...amounts(tx),
 			type: tx.type,
 			counterparty: tx.counterparty,
 			description: tx.description,
 			status: tx.status,
 			transactionId: tx.transactionId,
+			matchedBy: tx.matchedBy,
 			suggestedCategory:
 				guesses.get(key(tx.type, tx.counterparty, tx.description)) ?? null,
 			match: matches.get(tx.id) ?? null,
@@ -422,22 +454,22 @@ bankRoutes.get("/movements", async (c) => {
 			accountName,
 			iban,
 			date: tx.date,
-			amount: Number(tx.amount),
-			currency: tx.currency,
+			...amounts(tx),
 			type: tx.type,
 			counterparty: tx.counterparty,
 			description: tx.description,
 			status: tx.status,
 			transactionId: tx.transactionId,
+			matchedBy: tx.matchedBy,
 			category: categoryId ?? null,
 		}),
 	);
-	// Totals in EUR only: other currencies are listed but not summed.
+	// In euros; a foreign movement whose rate is not known yet is left out.
 	const sum = (type: "expense" | "earning") =>
 		Number(
 			movements
-				.filter((m) => m.type === type && m.currency === "EUR")
-				.reduce((total, m) => total + m.amount, 0)
+				.filter((m) => m.type === type)
+				.reduce((total, m) => total + (m.amountEur ?? 0), 0)
 				.toFixed(2),
 		);
 	return c.json({
@@ -479,9 +511,11 @@ bankRoutes.post("/transactions/:id/import", async (c) => {
 	if (!category) return c.json({ error: "unknown category" }, 400);
 
 	const created = await db.transaction(async (tx) => {
+		await lockLinks(tx);
 		const movement = await takeNew(tx, c.req.param("id"));
 		if (!movement) return null;
 		const date = body.date ?? movement.date;
+		const eur = eurOf(movement);
 		const [row] = await tx
 			.insert(transactions)
 			.values({
@@ -489,10 +523,11 @@ bankRoutes.post("/transactions/:id/import", async (c) => {
 				date,
 				month: monthName(date),
 				year: date.slice(0, 4),
+				// The ledger is in euros: a foreign movement comes in converted.
 				amount:
 					body.amount !== undefined
 						? Math.abs(body.amount).toFixed(2)
-						: movement.amount,
+						: (eur ?? Number(movement.amount)).toFixed(2),
 				description: body.description ?? movement.description,
 				categoryId: body.category,
 				type: movement.type,
@@ -502,7 +537,7 @@ bankRoutes.post("/transactions/:id/import", async (c) => {
 			.returning();
 		await tx
 			.update(bankTransactions)
-			.set({ status: "imported", transactionId: row.id })
+			.set({ status: "imported", transactionId: row.id, matchedBy: "import" })
 			.where(eq(bankTransactions.id, movement.id));
 		return row;
 	});
@@ -513,14 +548,32 @@ bankRoutes.post("/transactions/:id/import", async (c) => {
 	return c.json(toTransaction(created), 201);
 });
 
-/** Marks a movement as the bank side of a transaction typed in by hand. */
+/**
+ * Marks a movement as the bank side of a transaction typed in by hand.
+ * Idempotent: linking again to the same transaction (an offline phone
+ * replaying, or the matcher having got there first) answers ok.
+ * `imported` marks a transaction made from this movement offline (the
+ * phone's import without a connection: a create, then this link).
+ */
 bankRoutes.post("/transactions/:id/link", async (c) => {
-	const body = await c.req.json<{ transactionId: string }>();
+	const body = await c.req.json<{
+		transactionId: string;
+		imported?: boolean;
+	}>();
 	if (!body.transactionId)
 		return c.json({ error: "transactionId is required" }, 400);
 	const linked = await db.transaction(async (tx) => {
-		const movement = await takeNew(tx, c.req.param("id"));
+		await lockLinks(tx);
+		const [movement] = await tx
+			.select()
+			.from(bankTransactions)
+			.where(eq(bankTransactions.id, c.req.param("id")))
+			.for("update");
 		if (!movement) return false;
+		const again =
+			movement.status === "imported" &&
+			movement.transactionId === body.transactionId;
+		if (movement.status !== "new" && !again) return false;
 		const [target] = await tx
 			.select({ id: transactions.id })
 			.from(transactions)
@@ -528,11 +581,50 @@ bankRoutes.post("/transactions/:id/link", async (c) => {
 		if (!target) return false;
 		await tx
 			.update(bankTransactions)
-			.set({ status: "imported", transactionId: target.id })
+			.set({
+				status: "imported",
+				transactionId: target.id,
+				matchedBy:
+					body.imported || (again && movement.matchedBy === "import")
+						? "import"
+						: "manual",
+			})
 			.where(eq(bankTransactions.id, movement.id));
 		return true;
 	});
 	if (!linked) return c.json({ error: "not found or already handled" }, 409);
+	publish("bank", "update", c.req.header("X-Client-Id"));
+	return c.json({ ok: true });
+});
+
+/**
+ * Undoes a link (typically an automatic match that got it wrong): the
+ * movement goes back to the inbox and the matcher will not pair it again.
+ * The transaction itself is kept.
+ */
+bankRoutes.post("/transactions/:id/unlink", async (c) => {
+	const rows = await db.transaction(async (tx) => {
+		await lockLinks(tx);
+		return tx
+			.update(bankTransactions)
+			.set({ status: "new", transactionId: null, matchedBy: "unlinked" })
+			.where(
+				and(
+					eq(bankTransactions.id, c.req.param("id")),
+					eq(bankTransactions.status, "imported"),
+				),
+			)
+			.returning({ id: bankTransactions.id });
+	});
+	if (!rows.length) {
+		// Already back in the inbox (a replayed request): nothing to do.
+		const [row] = await db
+			.select({ status: bankTransactions.status })
+			.from(bankTransactions)
+			.where(eq(bankTransactions.id, c.req.param("id")));
+		if (row?.status !== "new")
+			return c.json({ error: "not found or not linked" }, 409);
+	}
 	publish("bank", "update", c.req.header("X-Client-Id"));
 	return c.json({ ok: true });
 });
