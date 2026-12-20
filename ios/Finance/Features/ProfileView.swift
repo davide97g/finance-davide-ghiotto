@@ -82,9 +82,9 @@ struct ProfileView: View {
                     divider
                     HStack(spacing: 14) {
                         icon("circle.lefthalf.filled")
-                        Text("Appearance")
+                        Text("Theme")
                         Spacer()
-                        Picker("Appearance", selection: $appearance) {
+                        Picker("Theme", selection: $appearance) {
                             ForEach(Appearance.allCases) { Text($0.label).tag($0) }
                         }
                         .pickerStyle(.segmented)
@@ -107,14 +107,6 @@ struct ProfileView: View {
                                     }))
                         divider
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label("Server", systemImage: "server.rack").font(.app(15, .semibold))
-                        Text(APIClient.shared.server).font(.app(14, design: .monospaced)).foregroundStyle(Theme.ink2)
-                            .textSelection(.enabled)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-                    divider
                     infoRow("info.circle", "Version", appVersion)
                 }
 
@@ -195,17 +187,7 @@ struct ProfileView: View {
 
     private var identity: some View {
         HStack(spacing: 16) {
-            AsyncImage(url: store.user?.photoURL.flatMap(URL.init(string:))) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                Text(store.user?.initials ?? "·")
-                    .font(.app(22, .bold))
-                    .foregroundStyle(Theme.onLime)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Theme.lime)
-            }
-            .frame(width: 68, height: 68)
-            .clipShape(Circle())
+            ProfilePhotoButton(size: 68)
             VStack(alignment: .leading, spacing: 4) {
                 Text(store.user?.displayName ?? store.user?.firstName ?? "—").font(.app(20, .semibold))
                 Text(store.user?.email ?? "").font(.app(14)).foregroundStyle(Theme.ink2)

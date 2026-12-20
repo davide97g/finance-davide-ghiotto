@@ -184,6 +184,7 @@ final class AppStore {
         BankStore.shared.wipe()
         NetWorthStore.shared.wipe()
         InvestmentsStore.shared.wipe()
+        PhotoCache.shared.wipe()
         withAnimation(.smooth) { phase = .signedOut }
     }
 
@@ -409,6 +410,8 @@ final class AppStore {
                 await BankStore.shared.changed()
             case "investments":
                 await InvestmentsStore.shared.changed()
+            case "profile":
+                await reloadUser()
             default: break
             }
         }

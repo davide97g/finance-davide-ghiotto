@@ -36,6 +36,13 @@
       "when": 1797770609274,
       "tag": "0004_investments",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797774215361,
+      "tag": "0005_profile_photos",
+      "breakpoints": true
     }
   ]
 }

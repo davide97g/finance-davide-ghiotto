@@ -389,6 +389,15 @@ function demoNetWorth(count: number) {
 	};
 }
 
+let demoPhoto: string | null = null;
+const demoUser = () => ({
+	uid: "demo",
+	email: "davide@example.com",
+	displayName: "Davide Ghiotto",
+	photoURL: demoPhoto,
+	isAdmin: true,
+});
+
 /** Answers one API call. Unknown routes resolve to `{}`. */
 export async function demoRequest(
 	method: string,
@@ -401,14 +410,16 @@ export async function demoRequest(
 	const q = url.searchParams;
 	const b = (body ?? {}) as Record<string, unknown>;
 
-	if (path === "/auth/me" || path === "/auth/login")
-		return {
-			uid: "demo",
-			email: "davide@example.com",
-			displayName: "Davide Ghiotto",
-			photoURL: null,
-			isAdmin: true,
-		};
+	if (path === "/auth/me" || path === "/auth/login") return demoUser();
+	// The photo stays a data URL in memory; the real API serves a versioned URL.
+	if (path === "/profile/photo" && method === "PUT") {
+		demoPhoto = typeof b.image === "string" ? b.image : null;
+		return demoUser();
+	}
+	if (path === "/profile/photo" && method === "DELETE") {
+		demoPhoto = null;
+		return demoUser();
+	}
 	if (path === "/auth/logout") return {};
 
 	if (path === "/transactions" && method === "GET")

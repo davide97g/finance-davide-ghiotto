@@ -1,6 +1,7 @@
 import { useRegisterSW } from "virtual:pwa-register/react";
 import React, { Suspense, useEffect, useRef } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
+import { watchProfile } from "./api/profile";
 import Shell from "./app/Shell";
 import ProgressBar from "./components/ProgressBar";
 import SplashScreen from "./components/SplashScreen";
@@ -24,6 +25,8 @@ const InvestmentsScreen = React.lazy(
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
 	const isLoggedIn = useUserStore((s) => s.isLoggedIn);
 	const isAdmin = useUserStore((s) => s.isAdmin);
+	// Photo or name changed on another device: re-read the user.
+	useEffect(() => (isLoggedIn ? watchProfile() : undefined), [isLoggedIn]);
 	if (isLoggedIn === undefined) return null;
 	if (!isLoggedIn) return <Navigate to="/login" replace />;
 	// The ledger is family-only; other accounts get the placeholder.

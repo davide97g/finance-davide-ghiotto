@@ -8,6 +8,7 @@ import { relations } from "drizzle-orm";
 import {
 	bigint,
 	boolean,
+	customType,
 	date,
 	index,
 	integer,
@@ -379,6 +380,26 @@ export const investmentSnapshots = pgTable("investment_snapshots", {
 	date: date("date").primaryKey(),
 	value: numeric("value", { precision: 14, scale: 2 }).notNull(),
 	cost: numeric("cost", { precision: 14, scale: 2 }),
+	updatedAt: timestamp("updated_at", { withTimezone: true })
+		.notNull()
+		.defaultNow(),
+});
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+	dataType: () => "bytea",
+});
+
+/**
+ * Profile photos, one per user: a square JPEG/PNG/WebP the app has already
+ * cropped and shrunk (≈512 px). Kept in Postgres so the nightly dump backs
+ * it up; `users.photo_url` points at `/api/profile/photo/:uid?v=…`.
+ */
+export const userPhotos = pgTable("user_photos", {
+	userId: text("user_id")
+		.primaryKey()
+		.references(() => users.id, { onDelete: "cascade" }),
+	data: bytea("data").notNull(),
+	mime: text("mime").notNull(),
 	updatedAt: timestamp("updated_at", { withTimezone: true })
 		.notNull()
 		.defaultNow(),

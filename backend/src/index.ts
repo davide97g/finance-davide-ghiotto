@@ -21,6 +21,7 @@ import { categoryRoutes } from "./routes/categories";
 import { groceryRoutes, todoRoutes } from "./routes/checklists";
 import { investmentRoutes } from "./routes/investments";
 import { networthRoutes } from "./routes/networth";
+import { profileRoutes } from "./routes/profile";
 import { pushRoutes } from "./routes/push";
 import { recurringRoutes } from "./routes/recurring";
 import { settingsRoutes } from "./routes/settings";
@@ -99,6 +100,7 @@ app.route("/api/bank", bankRoutes);
 app.route("/api/push", pushRoutes);
 app.route("/api/networth", networthRoutes);
 app.route("/api/investments", investmentRoutes);
+app.route("/api/profile", profileRoutes);
 
 if (process.env.RECURRING_SCHEDULER !== "off") startRecurringScheduler();
 
