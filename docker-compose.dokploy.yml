@@ -15,6 +15,7 @@ services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
+    mem_limit: 512m
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-finance}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
@@ -33,6 +34,7 @@ services:
     build:
       context: ./backend
     restart: unless-stopped
+    mem_limit: 512m
     depends_on:
       postgres:
         condition: service_healthy
@@ -80,6 +82,7 @@ services:
       args:
         VITE_API_URL: /api
     restart: unless-stopped
+    mem_limit: 128m
     depends_on:
       - api
     expose:
@@ -91,6 +94,7 @@ services:
   backup:
     image: prodrigestivill/postgres-backup-local:17-alpine
     restart: unless-stopped
+    mem_limit: 256m
     depends_on:
       postgres:
         condition: service_healthy
