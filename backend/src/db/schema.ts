@@ -135,12 +135,17 @@ export const groceries = pgTable("groceries", {
 	label: text("label").notNull(),
 	checked: boolean("checked").notNull().default(false),
 	category: text("category"),
+	note: text("note"),
+	/** `/api/<list>/photo/<id>?v=<ms>`; the image is in `item_photos`. */
+	photoUrl: text("photo_url"),
 });
 
 export const todos = pgTable("todos", {
 	id: text("id").primaryKey(),
 	label: text("label").notNull(),
 	checked: boolean("checked").notNull().default(false),
+	note: text("note"),
+	photoUrl: text("photo_url"),
 });
 
 /**
@@ -398,6 +403,20 @@ export const userPhotos = pgTable("user_photos", {
 	userId: text("user_id")
 		.primaryKey()
 		.references(() => users.id, { onDelete: "cascade" }),
+	data: bytea("data").notNull(),
+	mime: text("mime").notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true })
+		.notNull()
+		.defaultNow(),
+});
+
+/**
+ * Photos of grocery and to-do items, one per item, shrunk by the client.
+ * Ids are random across both lists, so one table serves the two; the item
+ * routes delete the photo with its item.
+ */
+export const itemPhotos = pgTable("item_photos", {
+	itemId: text("item_id").primaryKey(),
 	data: bytea("data").notNull(),
 	mime: text("mime").notNull(),
 	updatedAt: timestamp("updated_at", { withTimezone: true })

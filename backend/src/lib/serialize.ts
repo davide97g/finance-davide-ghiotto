@@ -95,13 +95,18 @@ export const toGrocery = (row: InferSelectModel<typeof groceries>) =>
 		label: row.label,
 		checked: row.checked,
 		category: row.category,
+		note: row.note,
+		photoURL: row.photoUrl,
 	});
 
-export const toTodo = (row: InferSelectModel<typeof todos>) => ({
-	id: row.id,
-	label: row.label,
-	checked: row.checked,
-});
+export const toTodo = (row: InferSelectModel<typeof todos>) =>
+	compact({
+		id: row.id,
+		label: row.label,
+		checked: row.checked,
+		note: row.note,
+		photoURL: row.photoUrl,
+	});
 
 /**
  * Shaped like the Firebase `User` the frontend stores today, so `useUserStore`

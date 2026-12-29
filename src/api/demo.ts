@@ -117,15 +117,27 @@ let transactions = buildTransactions();
 let budgets: { limits: Record<string, number> } = {
 	limits: { total: 2200, c1: 320, c2: 180, c5: 150, c4: 140 },
 };
-let groceries = [
+interface DemoItem {
+	id: string;
+	label: string;
+	checked: boolean;
+	note?: string;
+	photoURL?: string;
+}
+let groceries: DemoItem[] = [
 	"Milk",
 	"Eggs",
 	"Basil",
 	"Parmigiano",
 	"Coffee beans",
 	"Lemons",
-].map((label, i) => ({ id: `g${i}`, label, checked: i >= 4 }));
-let todo = [
+].map((label, i) => ({
+	id: `g${i}`,
+	label,
+	checked: i >= 4,
+	...(i === 0 && { note: "Lactose-free, 2 bottles" }),
+}));
+let todo: DemoItem[] = [
 	{ id: "td1", label: "Pay condo fees", checked: false },
 	{ id: "td2", label: "Book car service", checked: false },
 ];
@@ -488,6 +500,18 @@ export async function demoRequest(
 			};
 			setList([row, ...list()]);
 			return row;
+		}
+		// Photos stay data URLs in memory; the real API serves versioned URLs.
+		const photo = path.match(new RegExp(`^/${name}/photo/(.+)$`));
+		if (photo) {
+			const row = list().find((x) => x.id === photo[1]);
+			if (!row) throw new Error("not found");
+			const updated = {
+				...row,
+				photoURL: method === "PUT" ? String(b.image) : undefined,
+			};
+			setList(list().map((x) => (x.id === row.id ? updated : x)));
+			return updated;
 		}
 		const m = path.match(new RegExp(`^/${name}/(.+)$`));
 		if (m && (method === "PATCH" || method === "PUT")) {

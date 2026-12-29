@@ -151,7 +151,7 @@ enum ChecklistKind: String, Codable, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var title: String { self == .groceries ? "Groceries" : "To-do" }
-    var placeholder: String { self == .groceries ? "Add an item…" : "Add a task…" }
+    var placeholder: String { self == .groceries ? "Search or add an item…" : "Search or add a task…" }
 }
 
 struct ChecklistItem: Codable, Identifiable, Hashable {
@@ -159,15 +159,42 @@ struct ChecklistItem: Codable, Identifiable, Hashable {
     var label: String
     var checked: Bool
     var category: String?
+    var note: String?
+    /// Versioned path on the server, or `local-…` while the upload is queued.
+    var photoURL: String?
 
     var isLocal: Bool { id.hasPrefix(Transaction.localPrefix) }
-    var payload: ChecklistPayload { ChecklistPayload(label: label, checked: checked, category: category) }
+}
+
+/// Matching for the lists' search field (`src/features/lists/search.ts` on the web).
+enum ChecklistSearch {
+    /// Case, accents and extra spaces don't count: "  CAFFE" finds "Caffè".
+    static func normalize(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// Items whose label contains the query, like SQL's `LIKE '%query%'`.
+    static func filter(_ items: [ChecklistItem], _ query: String) -> [ChecklistItem] {
+        let needle = normalize(query)
+        return needle.isEmpty ? items : items.filter { normalize($0.label).contains(needle) }
+    }
+
+    /// The item already carrying this name, one still to buy first.
+    static func same(_ items: [ChecklistItem], as label: String) -> ChecklistItem? {
+        let name = normalize(label)
+        let same = items.filter { normalize($0.label) == name }
+        return same.first { !$0.checked } ?? same.first
+    }
 }
 
 struct ChecklistPayload: Codable, Hashable {
     var label: String
     var checked: Bool
     var category: String?
+    /// Sent only when it changed here (empty clears it), so ticking an item
+    /// never overwrites a note just written on another device.
+    var note: String?
 }
 
 /// Monthly limits, shared by the household through `settings/budgets`.

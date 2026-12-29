@@ -215,6 +215,12 @@ final class AppStore {
         groceries = snapshot.groceries ?? []
         todos = snapshot.todos ?? []
         budgets = snapshot.budgets ?? Budgets()
+        // Photos still waiting to upload exist only in the outbox.
+        for op in outbox where op.kind == .listPhoto {
+            if let path = op.localPhotoURL, let image = op.photo.flatMap(UIImage.init(data:)) {
+                PhotoCache.shared.hold(image, for: path)
+            }
+        }
     }
 
     private func snapshot() -> Snapshot {
@@ -335,7 +341,7 @@ final class AppStore {
                 if row.yearValue == year { result.append(row) }
             case .delete:
                 result.removeAll { $0.id == op.transactionId }
-            case .recurring, .listCreate, .listUpdate, .listDelete, .budgets:
+            case .recurring, .listCreate, .listUpdate, .listDelete, .listPhoto, .budgets:
                 break
             }
         }
@@ -580,6 +586,9 @@ final class AppStore {
                 case .listDelete:
                     guard let list = op.list else { break }
                     try await api.delete("/\(list.rawValue)/\(idMap[op.transactionId] ?? op.transactionId)")
+                case .listPhoto:
+                    guard let list = op.list else { break }
+                    try await sendPhoto(list, op)
                 case .budgets:
                     let _: Budgets = try await api.put("/settings/budgets", op.budgets)
                 }
@@ -592,7 +601,7 @@ final class AppStore {
                 }
                 if let api = error as? APIError {
                     if api.status == 401 { sessionExpired = true; return }
-                    if api.status == 404, [.update, .delete, .listUpdate, .listDelete].contains(op.kind) {
+                    if api.status == 404, [.update, .delete, .listUpdate, .listDelete, .listPhoto].contains(op.kind) {
                         // Gone on the server (deleted elsewhere): nothing left to do.
                         outbox.removeAll { $0.id == op.id }
                         continue
@@ -694,8 +703,15 @@ final class AppStore {
                 switch op.kind {
                 case .listCreate, .listUpdate:
                     guard let item = op.item else { continue }
-                    let row = ChecklistItem(id: op.transactionId, label: item.label, checked: item.checked, category: item.category)
+                    var row = rows.first { $0.id == op.transactionId }
+                        ?? ChecklistItem(id: op.transactionId, label: item.label, checked: item.checked)
+                    row.label = item.label
+                    row.checked = item.checked
+                    row.category = item.category
+                    if let note = item.note { row.note = note.isEmpty ? nil : note }
                     if let index = rows.firstIndex(where: { $0.id == row.id }) { rows[index] = row } else { rows.append(row) }
+                case .listPhoto:
+                    if let index = rows.firstIndex(where: { $0.id == op.transactionId }) { rows[index].photoURL = op.localPhotoURL }
                 case .listDelete:
                     rows.removeAll { $0.id == op.transactionId }
                 default: break
@@ -716,25 +732,74 @@ final class AppStore {
         guard !text.isEmpty else { return }
         let item = ChecklistItem(id: Transaction.localPrefix + UUID().uuidString, label: text, checked: false, category: category)
         withAnimation(.snappy) { setItems(list, [item] + items(list)) }
-        outbox.append(PendingOp(kind: .listCreate, transactionId: item.id, list: list, item: item.payload))
+        outbox.append(PendingOp(kind: .listCreate, transactionId: item.id, list: list,
+                                item: ChecklistPayload(label: text, checked: false, category: category)))
         afterWrite()
+    }
+
+    /// The row as it is now, also when it got its server id in the meantime.
+    func current(_ list: ChecklistKind, _ id: String) -> ChecklistItem? {
+        let resolved = idMap[id] ?? id
+        return items(list).first { $0.id == resolved || $0.id == id }
     }
 
     func updateItem(_ list: ChecklistKind, _ item: ChecklistItem) {
         let id = idMap[item.id] ?? item.id
         var updated = item
         updated.id = id
+        let noteChanged = current(list, id)?.note != item.note
+        var payload = ChecklistPayload(label: item.label, checked: item.checked, category: item.category,
+                                       note: noteChanged ? item.note ?? "" : nil)
         withAnimation(.snappy) {
             setItems(list, items(list).map { $0.id == item.id || $0.id == id ? updated : $0 })
         }
         if let index = outbox.firstIndex(where: {
             $0.transactionId == id && ($0.kind == .listCreate || $0.kind == .listUpdate) && $0.id != inFlightOp
         }) {
-            outbox[index].item = updated.payload
+            payload.note = payload.note ?? outbox[index].item?.note
+            outbox[index].item = payload
         } else {
-            outbox.append(PendingOp(kind: .listUpdate, transactionId: id, list: list, item: updated.payload))
+            outbox.append(PendingOp(kind: .listUpdate, transactionId: id, list: list, item: payload))
         }
         afterWrite()
+    }
+
+    /// Shows a compressed photo at once and queues its upload; nil removes it.
+    func setPhoto(_ list: ChecklistKind, _ item: ChecklistItem, _ photo: (data: Data, image: UIImage)?) {
+        guard var updated = current(list, item.id) else { return }
+        let id = updated.id
+        let op = PendingOp(kind: .listPhoto, transactionId: id, list: list, photo: photo?.data)
+        if let path = op.localPhotoURL, let photo { PhotoCache.shared.hold(photo.image, for: path) }
+        updated.photoURL = op.localPhotoURL
+        withAnimation(.snappy) { setItems(list, items(list).map { $0.id == id ? updated : $0 }) }
+        // Only the last photo matters.
+        for old in outbox where old.kind == .listPhoto && old.transactionId == id && old.id != inFlightOp {
+            if let path = old.localPhotoURL { PhotoCache.shared.drop(path) }
+        }
+        outbox.removeAll { $0.kind == .listPhoto && $0.transactionId == id && $0.id != inFlightOp }
+        outbox.append(op)
+        afterWrite()
+    }
+
+    private func sendPhoto(_ list: ChecklistKind, _ op: PendingOp) async throws {
+        struct Body: Encodable { let image: String }
+        let path = "/\(list.rawValue)/photo/\(idMap[op.transactionId] ?? op.transactionId)"
+        guard let data = op.photo, let local = op.localPhotoURL else {
+            try await api.delete(path)
+            return
+        }
+        let saved: ChecklistItem = try await api.put(path, Body(image: "data:image/jpeg;base64," + data.base64EncodedString()))
+        if let url = saved.photoURL, let image = PhotoCache.shared.image(for: local) ?? UIImage(data: data) {
+            PhotoCache.shared.store(data, image: image, for: url)
+        }
+        // A newer photo picked meanwhile keeps its own stand-in.
+        setItems(list, items(list).map { row in
+            guard row.photoURL == local else { return row }
+            var swapped = row
+            swapped.photoURL = saved.photoURL
+            return swapped
+        })
+        PhotoCache.shared.drop(local)
     }
 
     func toggle(_ list: ChecklistKind, _ item: ChecklistItem) {

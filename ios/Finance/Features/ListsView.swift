@@ -7,19 +7,22 @@ struct ListsView: View {
     @AppStorage("lists.kind") private var kind: ChecklistKind = .groceries
     @State private var text = ""
     @State private var showDone = false
-    @State private var renaming: ChecklistItem?
-    @State private var renameText = ""
+    @State private var editing: ChecklistItem?
     @FocusState private var adding: Bool
 
     var body: some View {
-        let items = store.items(kind)
+        // The field searches while you type, done items included, so what is
+        // already there gets ticked or put back instead of added twice.
+        let items = ChecklistSearch.filter(store.items(kind), query)
+        let searching = !query.isEmpty
+        let doneOpen = showDone || searching
         let open = items.filter { !$0.checked }
         let done = items.filter(\.checked)
 
         VStack(spacing: 0) {
             header(openCount: open.count)
             List {
-                if items.isEmpty {
+                if items.isEmpty && !searching {
                     Section {
                         EmptyState(symbol: kind == .groceries ? "cart" : "checklist",
                                    title: kind == .groceries ? "Nothing to buy" : "All clear",
@@ -34,7 +37,7 @@ struct ListsView: View {
                 }
                 if !done.isEmpty {
                     Section {
-                        if showDone { ForEach(done) { item in row(item) } }
+                        if doneOpen { ForEach(done) { item in row(item) } }
                     } header: {
                         HStack {
                             Button {
@@ -43,15 +46,18 @@ struct ListsView: View {
                                 HStack(spacing: 6) {
                                     Text("DONE · \(done.count)")
                                     Image(systemName: "chevron.right")
-                                        .rotationEffect(.degrees(showDone ? 90 : 0))
+                                        .rotationEffect(.degrees(doneOpen ? 90 : 0))
                                 }
                             }
+                            .disabled(searching)
                             Spacer()
-                            Button("Clear") {
-                                Haptics.success()
-                                store.deleteItems(kind, done)
+                            if !searching {
+                                Button("Clear") {
+                                    Haptics.success()
+                                    store.deleteItems(kind, done)
+                                }
+                                .foregroundStyle(Theme.expense)
                             }
-                            .foregroundStyle(Theme.expense)
                         }
                         .font(.app(12, .semibold))
                         .tracking(0.5)
@@ -59,6 +65,9 @@ struct ListsView: View {
                         .textCase(nil)
                         .padding(.horizontal, -4)
                     }
+                }
+                if searching, ChecklistSearch.same(store.items(kind), as: query) == nil {
+                    Section { addRow }
                 }
             }
             .listStyle(.insetGrouped)
@@ -70,17 +79,40 @@ struct ListsView: View {
         }
         .background(Theme.canvas)
         .animation(.snappy, value: items)
-        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Name", text: $renameText)
-            Button("Save") {
-                if var item = renaming, !renameText.trimmingCharacters(in: .whitespaces).isEmpty {
-                    item.label = renameText.trimmingCharacters(in: .whitespaces)
-                    store.updateItem(kind, item)
-                }
-                renaming = nil
-            }
-            Button("Cancel", role: .cancel) { renaming = nil }
+        .animation(.snappy, value: searching)
+        .sheet(item: $editing) { item in
+            ChecklistItemSheet(kind: kind, item: item)
+                .presentationDetents([.medium, .large])
+                .presentationCornerRadius(34)
         }
+        #if DEBUG
+        // Screenshots: `-listsQuery mi`, `-listsEdit 1`.
+        .onAppear {
+            text = UserDefaults.standard.string(forKey: "listsQuery") ?? text
+            if UserDefaults.standard.bool(forKey: "listsEdit") { editing = store.items(kind).first }
+        }
+        #endif
+    }
+
+    private var query: String { text.trimmingCharacters(in: .whitespaces) }
+
+    private var addRow: some View {
+        Button(action: add) {
+            HStack(spacing: 14) {
+                Image(systemName: "plus")
+                    .font(.app(13, .heavy))
+                    .foregroundStyle(Theme.onLime)
+                    .frame(width: 26, height: 26)
+                    .background(Theme.lime, in: Circle())
+                Text("Add “\(query)”").font(.app(16, .medium)).foregroundStyle(Theme.ink)
+                Spacer()
+            }
+            .frame(minHeight: 56)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 18))
+        .listRowBackground(Theme.surface)
     }
 
     private func header(openCount: Int) -> some View {
@@ -94,7 +126,7 @@ struct ListsView: View {
                         let count = store.items(option).filter { !$0.checked }.count
                         Button {
                             Haptics.select()
-                            withAnimation(.snappy) { kind = option }
+                            withAnimation(.snappy) { kind = option; text = "" }
                         } label: {
                             HStack(spacing: 5) {
                                 Text(option.title)
@@ -116,14 +148,30 @@ struct ListsView: View {
             }
 
             HStack(spacing: 10) {
-                TextField("", text: $text, prompt: Text(kind.placeholder).foregroundStyle(Theme.ink3))
-                    .focused($adding)
-                    .submitLabel(.done)
-                    .onSubmit(add)
-                    .font(.app(16))
-                    .padding(.horizontal, 18)
-                    .frame(height: 50)
-                    .background(Theme.surface, in: Capsule())
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").font(.app(16, .semibold)).foregroundStyle(Theme.ink3)
+                    TextField("", text: $text, prompt: Text(kind.placeholder).foregroundStyle(Theme.ink3))
+                        .focused($adding)
+                        .submitLabel(.done)
+                        .onSubmit(add)
+                        .font(.app(16))
+                    if !text.isEmpty {
+                        Button { text = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.app(18))
+                                .foregroundStyle(Theme.ink3)
+                                .frame(width: 36, height: 50)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .transition(.opacity)
+                        .accessibilityLabel("Clear search")
+                    }
+                }
+                .padding(.leading, 18)
+                .padding(.trailing, 8)
+                .frame(height: 50)
+                .background(Theme.surface, in: Capsule())
                 Button(action: add) {
                     Image(systemName: "plus")
                         .font(.app(20, .bold))
@@ -132,8 +180,8 @@ struct ListsView: View {
                         .background(Theme.lime, in: Circle())
                 }
                 .buttonStyle(.pressable)
-                .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
-                .opacity(text.trimmingCharacters(in: .whitespaces).isEmpty ? 0.5 : 1)
+                .disabled(query.isEmpty)
+                .opacity(query.isEmpty ? 0.5 : 1)
                 .accessibilityLabel("Add")
             }
         }
@@ -142,53 +190,94 @@ struct ListsView: View {
         .padding(.bottom, 4)
     }
 
+    /// Tap ticks; the photo (or ⓘ) opens the item.
     private func row(_ item: ChecklistItem) -> some View {
-        Button { store.toggle(kind, item) } label: {
-            HStack(spacing: 14) {
-                ZStack {
-                    Circle().strokeBorder(item.checked ? Color.clear : Theme.ink3, lineWidth: 2)
-                    if item.checked {
-                        Circle().fill(Theme.lime)
-                        Image(systemName: "checkmark").font(.app(12, .heavy)).foregroundStyle(Theme.onLime)
-                            .transition(.scale.combined(with: .opacity))
+        HStack(spacing: 8) {
+            Button { toggle(item) } label: {
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle().strokeBorder(item.checked ? Color.clear : Theme.ink3, lineWidth: 2)
+                        if item.checked {
+                            Circle().fill(Theme.lime)
+                            Image(systemName: "checkmark").font(.app(12, .heavy)).foregroundStyle(Theme.onLime)
+                                .transition(.scale.combined(with: .opacity))
+                        }
+                    }
+                    .frame(width: 26, height: 26)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.label)
+                            .font(.app(16, .medium))
+                            .strikethrough(item.checked, color: Theme.ink3)
+                            .foregroundStyle(item.checked ? Theme.ink3 : Theme.ink)
+                        if let note = item.note, !note.isEmpty {
+                            Text(note).font(.app(13)).foregroundStyle(Theme.ink2).lineLimit(2)
+                        }
+                        if let category = item.category, !category.isEmpty {
+                            Text(category).font(.app(12, .medium)).foregroundStyle(Theme.ink3)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if store.isPending(item.id) {
+                        Image(systemName: "icloud.slash").font(.app(12)).foregroundStyle(Theme.ink3)
                     }
                 }
-                .frame(width: 26, height: 26)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.label)
-                        .font(.app(16, .medium))
-                        .strikethrough(item.checked, color: Theme.ink3)
-                        .foregroundStyle(item.checked ? Theme.ink3 : Theme.ink)
-                    if let category = item.category, !category.isEmpty {
-                        Text(category).font(.app(12, .medium)).foregroundStyle(Theme.ink3)
-                    }
-                }
-                Spacer()
-                if store.isPending(item.id) {
-                    Image(systemName: "icloud.slash").font(.app(12)).foregroundStyle(Theme.ink3)
-                }
+                .padding(.vertical, 6)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(item.checked ? .isSelected : [])
+
+            Button { Haptics.tap(); editing = item } label: {
+                Group {
+                    if item.photoURL != nil {
+                        ItemPhotoView(path: item.photoURL, fill: true)
+                            .frame(width: 44, height: 44)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .opacity(item.checked ? 0.5 : 1)
+                    } else {
+                        Image(systemName: "info.circle").font(.app(19)).foregroundStyle(Theme.ink3)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.pressable)
+            .accessibilityLabel("Note and photo of \(item.label)")
         }
-        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 4, trailing: 8))
         .listRowBackground(Theme.surface)
         .listRowSeparatorTint(Theme.line)
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) { store.deleteItems(kind, [item]) } label: { Label("Delete", systemImage: "trash") }
         }
         .contextMenu {
-            Button { renameText = item.label; renaming = item } label: { Label("Rename", systemImage: "pencil") }
+            Button { editing = item } label: { Label("Edit", systemImage: "pencil") }
             Button(role: .destructive) { store.deleteItems(kind, [item]) } label: { Label("Delete", systemImage: "trash") }
         }
-        .accessibilityAddTraits(item.checked ? .isSelected : [])
+    }
+
+    private func toggle(_ item: ChecklistItem) {
+        store.toggle(kind, item)
+        // Put back on the list from a search: that was the "add".
+        if !query.isEmpty, item.checked { text = "" }
     }
 
     private func add() {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return }
-        Haptics.tap()
-        store.addItem(kind, label: trimmed)
+        let label = query
+        guard !label.isEmpty else { return }
+        if let same = ChecklistSearch.same(store.items(kind), as: label) {
+            if same.checked {
+                store.toggle(kind, same)
+                store.show(.success("“\(same.label)” is back on the list"))
+            } else {
+                Haptics.tap()
+                store.show(.info("“\(same.label)” is already on the list"))
+            }
+        } else {
+            Haptics.tap()
+            store.addItem(kind, label: label)
+        }
         text = ""
         adding = true   // keep the keyboard up for the next item
     }

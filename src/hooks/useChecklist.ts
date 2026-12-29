@@ -22,12 +22,22 @@ export interface ChecklistRecord {
 	id: string;
 	label: string;
 	checked: boolean;
+	note?: string;
+	photoURL?: string;
+}
+
+/** Text changed in the item sheet; an empty note clears it. */
+export interface ChecklistEdit {
+	label?: string;
+	note?: string;
 }
 
 export interface ChecklistSource<T extends ChecklistRecord> {
 	getRT(callback: (items: T[]) => void): Promise<Unsubscribe>;
 	create(item: { label: string; checked: boolean }): Promise<T>;
 	setChecked(id: string, checked: boolean): Promise<T>;
+	edit(id: string, edit: ChecklistEdit): Promise<T>;
+	setPhoto(id: string, image: string | null): Promise<T>;
 	delete(id: string): Promise<boolean>;
 }
 
@@ -41,6 +51,8 @@ interface State<T extends ChecklistRecord> {
 	server: T[];
 	/** Locally intended `checked` per id, until the server matches it. */
 	overrides: Record<string, boolean>;
+	/** Label, note or photo changed here, until its write settles. */
+	edits: Record<string, Partial<ChecklistRecord>>;
 	/** Added locally, still without a server id. */
 	creating: T[];
 	/** Deleted locally, still present in `server`. */
@@ -61,6 +73,23 @@ const without = (map: Record<string, boolean>, id: string) => {
 	return rest;
 };
 
+/** Drops the edited fields that still hold `values`; later edits stay. */
+const settle = (
+	edits: Record<string, Partial<ChecklistRecord>>,
+	id: string,
+	values: Partial<ChecklistRecord>,
+) => {
+	const { [id]: current, ...rest } = edits;
+	if (!current) return edits;
+	const left = Object.fromEntries(
+		Object.entries(current).filter(
+			([key, value]) =>
+				!(key in values) || values[key as keyof ChecklistRecord] !== value,
+		),
+	);
+	return Object.keys(left).length ? { ...rest, [id]: left } : rest;
+};
+
 const tempId = () => `tmp-${Math.random().toString(36).slice(2)}`;
 
 export function useChecklist<T extends ChecklistRecord>(
@@ -69,6 +98,7 @@ export function useChecklist<T extends ChecklistRecord>(
 	const [state, setState] = useState<State<T>>({
 		server: [],
 		overrides: {},
+		edits: {},
 		creating: [],
 		removed: {},
 	});
@@ -121,16 +151,17 @@ export function useChecklist<T extends ChecklistRecord>(
 	}, [patch]);
 
 	const items = useMemo<ChecklistItemView[]>(() => {
-		const { server, overrides, creating, removed } = state;
+		const { server, overrides, edits, creating, removed } = state;
 		const merged: ChecklistItemView[] = [];
 		for (const item of server) {
 			if (removed[item.id]) continue;
 			const override = overrides[item.id];
-			merged.push(
-				override === undefined
-					? { ...item, unsaved: false }
-					: { ...item, checked: override, unsaved: false },
-			);
+			merged.push({
+				...item,
+				...edits[item.id],
+				checked: override ?? item.checked,
+				unsaved: false,
+			});
 		}
 		for (const item of creating) merged.push({ ...item, unsaved: true });
 		return merged;
@@ -184,6 +215,63 @@ export function useChecklist<T extends ChecklistRecord>(
 			);
 		},
 		[enqueue, patch],
+	);
+
+	/** Paints `values` at once and queues the write behind them. */
+	const change = useCallback(
+		(
+			id: string,
+			values: Partial<ChecklistRecord>,
+			write: () => Promise<T>,
+			failure: string,
+		) => {
+			setError(null);
+			patch((prev) => ({
+				...prev,
+				edits: { ...prev.edits, [id]: { ...prev.edits[id], ...values } },
+			}));
+			enqueue(id, () =>
+				write()
+					.then((row) =>
+						patch((prev) => ({
+							...prev,
+							server: upsert(prev.server, row),
+							edits: settle(prev.edits, id, values),
+						})),
+					)
+					.catch(() => {
+						patch((prev) => ({
+							...prev,
+							edits: settle(prev.edits, id, values),
+						}));
+						if (alive.current) setError(failure);
+					}),
+			);
+		},
+		[enqueue, patch],
+	);
+
+	const edit = useCallback(
+		(item: ChecklistItemView, changes: ChecklistEdit) =>
+			change(
+				item.id,
+				changes,
+				() => sourceRef.current.edit(item.id, changes),
+				"Couldn't save that — try again.",
+			),
+		[change],
+	);
+
+	/** `image` doubles as the preview until the server's URL takes over. */
+	const setPhoto = useCallback(
+		(item: ChecklistItemView, image: string | null) =>
+			change(
+				item.id,
+				{ photoURL: image ?? undefined },
+				() => sourceRef.current.setPhoto(item.id, image),
+				"Couldn't save the photo — try again.",
+			),
+		[change],
 	);
 
 	const add = useCallback(
@@ -247,5 +335,5 @@ export function useChecklist<T extends ChecklistRecord>(
 
 	const dismissError = useCallback(() => setError(null), []);
 
-	return { items, error, dismissError, toggle, add, remove };
+	return { items, error, dismissError, toggle, edit, setPhoto, add, remove };
 }

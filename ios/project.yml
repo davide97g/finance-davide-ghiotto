@@ -9,8 +9,8 @@ settings:
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: DA596D32QB
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.3.0"
-    CURRENT_PROJECT_VERSION: "8"
+    MARKETING_VERSION: "1.4.0"
+    CURRENT_PROJECT_VERSION: "9"
 targets:
   Finance:
     type: application
@@ -44,6 +44,7 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_NSFaceIDUsageDescription: Unlock Finance with Face ID.
+        INFOPLIST_KEY_NSCameraUsageDescription: Take photos of the items on your lists.
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         ENABLE_PREVIEWS: YES
   FinanceWidgets:
