@@ -246,6 +246,78 @@ final class SyncTests: XCTestCase {
         XCTAssertTrue(store.outbox.isEmpty)
     }
 
+    func testItemNoteIsSentOnlyWhenChanged() async throws {
+        StubProtocol.handler = { _, _ in
+            (200, try JSONEncoder().encode([ChecklistItem(id: "g1", label: "Milk", checked: false, note: "2 bottles")]))
+        }
+        await store.loadList(.groceries)
+        StubProtocol.handler = offline
+        var milk = try XCTUnwrap(store.items(.groceries).first)
+        store.toggle(.groceries, milk)
+        XCTAssertNil(store.outbox[0].item?.note, "a tick leaves the note alone")
+
+        milk = try XCTUnwrap(store.current(.groceries, "g1"))
+        milk.note = nil
+        store.updateItem(.groceries, milk)
+        XCTAssertEqual(store.outbox.count, 1)
+        XCTAssertEqual(store.outbox[0].item?.note, "", "clearing is said out loud")
+        store.toggle(.groceries, milk)
+        XCTAssertEqual(store.outbox[0].item?.note, "", "and survives a later fold")
+    }
+
+    func testItemPhotoOfflineThenUploads() async throws {
+        StubProtocol.handler = offline
+        store.addItem(.groceries, label: "Milk")
+        await settle()
+        let square = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 20)).image { $0.fill(CGRect(x: 0, y: 0, width: 40, height: 20)) }
+        let photo = try XCTUnwrap(ItemPhoto.compress(square))
+        store.setPhoto(.groceries, store.items(.groceries)[0], photo)
+        store.setPhoto(.groceries, store.items(.groceries)[0], photo)
+        await settle()
+        XCTAssertEqual(store.outbox.map(\.kind), [.listCreate, .listPhoto], "only the last photo is queued")
+        let local = try XCTUnwrap(store.items(.groceries)[0].photoURL)
+        XCTAssertNotNil(PhotoCache.shared.image(for: local))
+
+        let url = "/api/groceries/photo/g1?v=1"
+        StubProtocol.recorded = []
+        StubProtocol.handler = { request, _ in
+            let saved = ChecklistItem(id: "g1", label: "Milk", checked: false, photoURL: request.httpMethod == "PUT" ? url : nil)
+            return (200, try JSONEncoder().encode(saved))
+        }
+        await store.flush()
+        XCTAssertEqual(StubProtocol.recorded.last?.path, "/api/groceries/photo/g1", "the photo follows the server id")
+        XCTAssertEqual(store.items(.groceries).map(\.photoURL), [url])
+        XCTAssertNotNil(PhotoCache.shared.image(for: url))
+        XCTAssertTrue(store.outbox.isEmpty)
+        PhotoCache.shared.wipe()
+    }
+
+    func testItemPhotoCompression() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let big = UIGraphicsImageRenderer(size: CGSize(width: 4000, height: 3000), format: format).image { ctx in
+            for x in stride(from: 0, to: 4000, by: 16) {
+                for y in stride(from: 0, to: 3000, by: 16) {
+                    UIColor(hue: CGFloat.random(in: 0...1), saturation: 0.6, brightness: 0.8, alpha: 1).setFill()
+                    ctx.fill(CGRect(x: x, y: y, width: 16, height: 16))
+                }
+            }
+        }
+        let photo = try XCTUnwrap(ItemPhoto.compress(big))
+        XCTAssertEqual(photo.image.size, CGSize(width: 1280, height: 960))
+        XCTAssertLessThan(photo.data.count, 1_000_000)
+    }
+
+    func testChecklistSearch() {
+        let items = [ChecklistItem(id: "1", label: "Caffè macinato", checked: true), ChecklistItem(id: "2", label: "Latte", checked: true),
+                     ChecklistItem(id: "3", label: "latte ", checked: false)]
+        XCTAssertEqual(ChecklistSearch.filter(items, " CAFFE").map(\.id), ["1"])
+        XCTAssertEqual(ChecklistSearch.filter(items, "att").map(\.id), ["2", "3"])
+        XCTAssertEqual(ChecklistSearch.filter(items, " ").count, 3)
+        XCTAssertEqual(ChecklistSearch.same(items, as: "LATTE")?.id, "3", "the open one wins")
+        XCTAssertNil(ChecklistSearch.same(items, as: "lat"))
+    }
+
     func testBudgetAlertWhenCrossingEightyPercent() async throws {
         StubProtocol.handler = offline
         store.categories = [Category(id: "c1", name: "groceries 🛒", type: .expense)]

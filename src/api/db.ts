@@ -263,10 +263,24 @@ export const DataBaseClient = {
 				"grocery create",
 			);
 		},
-		async update(grocery: Grocery): Promise<boolean> {
-			const { id, ...payload } = grocery;
-			await trackWrite(api.put(`/groceries/${id}`, payload), "grocery update");
-			return true;
+		/** Writes only the given fields. An empty `note` clears it. */
+		edit(
+			id: string,
+			edit: { label?: string; note?: string },
+		): Promise<Grocery> {
+			return trackWrite(
+				api.patch<Grocery>(`/groceries/${id}`, edit, { keepalive: true }),
+				"grocery edit",
+			);
+		},
+		/** `image` is a compressed data URL (`lib/image.ts`); null removes it. */
+		setPhoto(id: string, image: string | null): Promise<Grocery> {
+			return trackWrite(
+				image
+					? api.put<Grocery>(`/groceries/photo/${id}`, { image })
+					: api.delete<Grocery>(`/groceries/photo/${id}`),
+				"grocery photo",
+			);
 		},
 		/**
 		 * Ticking an item off, on its own: one small `PATCH` that answers with the
@@ -304,10 +318,21 @@ export const DataBaseClient = {
 		create(todo: ITodo): Promise<Todo> {
 			return trackWrite(api.post<Todo>("/todo", todo), "todo create");
 		},
-		async update(todo: Todo): Promise<boolean> {
-			const { id, ...payload } = todo;
-			await trackWrite(api.put(`/todo/${id}`, payload), "todo update");
-			return true;
+		/** Writes only the given fields. An empty `note` clears it. */
+		edit(id: string, edit: { label?: string; note?: string }): Promise<Todo> {
+			return trackWrite(
+				api.patch<Todo>(`/todo/${id}`, edit, { keepalive: true }),
+				"todo edit",
+			);
+		},
+		/** `image` is a compressed data URL (`lib/image.ts`); null removes it. */
+		setPhoto(id: string, image: string | null): Promise<Todo> {
+			return trackWrite(
+				image
+					? api.put<Todo>(`/todo/photo/${id}`, { image })
+					: api.delete<Todo>(`/todo/photo/${id}`),
+				"todo photo",
+			);
 		},
 		/** See `Grocery.setChecked`. */
 		setChecked(id: string, checked: boolean): Promise<Todo> {

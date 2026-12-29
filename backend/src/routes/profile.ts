@@ -16,7 +16,7 @@ import { Hono } from "hono";
 import { db } from "../db/client";
 import { userPhotos, users } from "../db/schema";
 import type { SessionUser } from "../lib/auth";
-import { decodeImage, MAX_PHOTO_BYTES, sniffImage } from "../lib/photo";
+import { readUpload, servePhoto } from "../lib/photo";
 import { publish } from "../lib/realtime";
 import { toUser } from "../lib/serialize";
 
@@ -25,18 +25,11 @@ export const profileRoutes = new Hono<{ Variables: { user: SessionUser } }>();
 profileRoutes.put("/photo", async (c) => {
 	const user = c.get("user");
 	if (user.scope) return c.json({ error: "forbidden" }, 403);
-	const body = (await c.req.json().catch(() => null)) as {
-		image?: unknown;
-	} | null;
-	const bytes = decodeImage(body?.image);
-	if (!bytes) return c.json({ error: "image required" }, 400);
-	if (bytes.length > MAX_PHOTO_BYTES)
-		return c.json({ error: "image too large" }, 413);
-	const mime = sniffImage(bytes);
-	if (!mime) return c.json({ error: "use a JPEG, PNG or WebP image" }, 415);
+	const upload = await readUpload(c);
+	if ("error" in upload) return c.json({ error: upload.error }, upload.status);
+	const { data, mime } = upload;
 
 	const now = new Date();
-	const data = Buffer.from(bytes);
 	await db
 		.insert(userPhotos)
 		.values({ userId: user.uid, data, mime, updatedAt: now })
@@ -71,17 +64,5 @@ profileRoutes.get("/photo/:uid", async (c) => {
 		.select()
 		.from(userPhotos)
 		.where(eq(userPhotos.userId, c.req.param("uid")));
-	if (!photo) return c.json({ error: "not found" }, 404);
-	const etag = `"${photo.updatedAt.getTime()}"`;
-	const headers = {
-		"Content-Type": photo.mime,
-		ETag: etag,
-		// The URL carries the version: a cached copy never goes stale.
-		"Cache-Control": c.req.query("v")
-			? "private, max-age=31536000, immutable"
-			: "private, no-cache",
-		"X-Content-Type-Options": "nosniff",
-	};
-	if (c.req.header("If-None-Match") === etag) return c.body(null, 304, headers);
-	return c.body(new Uint8Array(photo.data), 200, headers);
+	return servePhoto(c, photo);
 });

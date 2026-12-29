@@ -1,12 +1,25 @@
 /**
- * Groceries and todos: two identical checklists, one route factory.
+ * Groceries and todos: two near-identical checklists, one route factory.
+ *
+ * GET    /                 every item
+ * POST   /                 `{ label, checked?, category?, note? }`
+ * PUT    /:id              the whole item (`note` is kept when left out)
+ * PATCH  /:id              only the keys present
+ * DELETE /:id              the item and its photo
+ * PUT    /photo/:id        `{ image: "data:image/jpeg;base64,…" }`, answers the item
+ * DELETE /photo/:id        answers the item
+ * GET    /photo/:id?v=     the image
+ *
+ * Clients shrink photos before uploading (≈1280 px JPEG). As with profile
+ * photos, each upload gives the item a new versioned `photoURL`.
  */
 import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { db } from "../db/client";
-import { groceries, todos } from "../db/schema";
+import { groceries, itemPhotos, todos } from "../db/schema";
 import { newId } from "../lib/id";
+import { readUpload, servePhoto } from "../lib/photo";
 import { type ChangedCollection, publish } from "../lib/realtime";
 import { toGrocery, toTodo } from "../lib/serialize";
 
@@ -14,166 +27,164 @@ interface ChecklistBody {
 	label: string;
 	checked?: boolean;
 	category?: string | null;
+	note?: string | null;
 }
 
-/** Partial body for `PATCH`: only the keys present are written. */
-interface ChecklistPatch {
-	label?: string;
-	checked?: boolean;
-	category?: string | null;
-}
+type GroceryRow = typeof groceries.$inferSelect;
 
 /** Identifies the tab that wrote, so its own change event can skip its re-read. */
 const originOf = (c: Context) => c.req.header("X-Client-Id") || undefined;
 
-export const groceryRoutes = new Hono();
+const MAX_NOTE = 2000;
+const cleanNote = (note: unknown) =>
+	(typeof note === "string" && note.trim().slice(0, MAX_NOTE)) || null;
 
-groceryRoutes.get("/", async (c) => {
-	const rows = await db.select().from(groceries);
-	return c.json(rows.map(toGrocery));
-});
+const checklist = (
+	collection: Extract<ChangedCollection, "groceries" | "todo">,
+	source: typeof groceries | typeof todos,
+) => {
+	// The tables differ by `category` alone, which only groceries write or read.
+	const table = source as typeof groceries;
+	const hasCategory = collection === "groceries";
+	const serialize = hasCategory
+		? toGrocery
+		: (row: GroceryRow) => toTodo(row);
+	const routes = new Hono();
 
-groceryRoutes.post("/", async (c) => {
-	const body = await c.req.json<ChecklistBody>();
-	const [row] = await db
-		.insert(groceries)
-		.values({
-			id: newId(),
-			label: body.label,
-			checked: body.checked ?? false,
-			category: body.category || null,
-		})
-		.returning();
-	publish("groceries", "create", originOf(c));
-	return c.json(toGrocery(row), 201);
-});
+	/** The columns present in a body; absent keys are left alone. */
+	const columns = (body: Partial<ChecklistBody>) => {
+		const set: Partial<typeof groceries.$inferInsert> = {};
+		if (body.label !== undefined) set.label = body.label;
+		if (body.checked !== undefined) set.checked = body.checked;
+		if (body.note !== undefined) set.note = cleanNote(body.note);
+		if (hasCategory && body.category !== undefined)
+			set.category = body.category || null;
+		return set;
+	};
 
-groceryRoutes.put("/:id", async (c) => {
-	const body = await c.req.json<ChecklistBody>();
-	const [row] = await db
-		.update(groceries)
-		.set({
-			label: body.label,
-			checked: body.checked ?? false,
-			category: body.category || null,
-		})
-		.where(eq(groceries.id, c.req.param("id")))
-		.returning();
-	if (!row) return c.json({ error: "not found" }, 404);
-
-	publish("groceries", "update", originOf(c));
-	return c.json(toGrocery(row));
-});
-
-/**
- * Ticking a box off in a shop is the one write that has to feel instant, so it
- * gets its own verb: the client sends `{ checked }` alone, nothing else on the
- * row can be clobbered by a stale copy, and the updated row comes straight
- * back — the caller applies it without waiting for a re-read.
- */
-groceryRoutes.patch("/:id", async (c) => {
-	const body = await c.req.json<ChecklistPatch>();
-	const patch: ChecklistPatch = {};
-	if (body.label !== undefined) patch.label = body.label;
-	if (body.checked !== undefined) patch.checked = body.checked;
-	if (body.category !== undefined) patch.category = body.category || null;
-
-	if (Object.keys(patch).length === 0) {
+	const update = async (
+		c: Context,
+		id: string,
+		set: Partial<typeof groceries.$inferInsert>,
+	) => {
 		const [row] = await db
-			.select()
-			.from(groceries)
-			.where(eq(groceries.id, c.req.param("id")));
-		return row ? c.json(toGrocery(row)) : c.json({ error: "not found" }, 404);
-	}
+			.update(table)
+			.set(set)
+			.where(eq(table.id, id))
+			.returning();
+		if (!row) return c.json({ error: "not found" }, 404);
+		publish(collection, "update", originOf(c));
+		return c.json(serialize(row));
+	};
 
-	const [row] = await db
-		.update(groceries)
-		.set(patch)
-		.where(eq(groceries.id, c.req.param("id")))
-		.returning();
-	if (!row) return c.json({ error: "not found" }, 404);
+	routes.get("/", async (c) => {
+		const rows = await db.select().from(table);
+		return c.json(rows.map(serialize));
+	});
 
-	publish("groceries", "update", originOf(c));
-	return c.json(toGrocery(row));
-});
-
-groceryRoutes.delete("/:id", async (c) => {
-	const [row] = await db
-		.delete(groceries)
-		.where(eq(groceries.id, c.req.param("id")))
-		.returning();
-	if (!row) return c.json({ error: "not found" }, 404);
-
-	publish("groceries", "delete", originOf(c));
-	return c.json({ ok: true });
-});
-
-export const todoRoutes = new Hono();
-
-todoRoutes.get("/", async (c) => {
-	const rows = await db.select().from(todos);
-	return c.json(rows.map(toTodo));
-});
-
-todoRoutes.post("/", async (c) => {
-	const body = await c.req.json<ChecklistBody>();
-	const [row] = await db
-		.insert(todos)
-		.values({ id: newId(), label: body.label, checked: body.checked ?? false })
-		.returning();
-	publish("todo", "create", originOf(c));
-	return c.json(toTodo(row), 201);
-});
-
-todoRoutes.put("/:id", async (c) => {
-	const body = await c.req.json<ChecklistBody>();
-	const [row] = await db
-		.update(todos)
-		.set({ label: body.label, checked: body.checked ?? false })
-		.where(eq(todos.id, c.req.param("id")))
-		.returning();
-	if (!row) return c.json({ error: "not found" }, 404);
-
-	publish("todo", "update", originOf(c));
-	return c.json(toTodo(row));
-});
-
-/** See the grocery `PATCH`: partial write, updated row straight back. */
-todoRoutes.patch("/:id", async (c) => {
-	const body = await c.req.json<ChecklistPatch>();
-	const patch: { label?: string; checked?: boolean } = {};
-	if (body.label !== undefined) patch.label = body.label;
-	if (body.checked !== undefined) patch.checked = body.checked;
-
-	if (Object.keys(patch).length === 0) {
+	routes.post("/", async (c) => {
+		const body = await c.req.json<ChecklistBody>();
 		const [row] = await db
+			.insert(table)
+			.values({ ...columns(body), id: newId(), label: body.label })
+			.returning();
+		publish(collection, "create", originOf(c));
+		return c.json(serialize(row), 201);
+	});
+
+	routes.put("/:id", async (c) => {
+		const body = await c.req.json<ChecklistBody>();
+		return update(
+			c,
+			c.req.param("id"),
+			columns({
+				...body,
+				checked: body.checked ?? false,
+				category: body.category ?? null,
+			}),
+		);
+	});
+
+	/**
+	 * Ticking a box off in a shop is the one write that has to feel instant, so
+	 * it gets its own verb: the client sends `{ checked }` alone, nothing else on
+	 * the row can be clobbered by a stale copy, and the updated row comes
+	 * straight back — the caller applies it without waiting for a re-read.
+	 */
+	routes.patch("/:id", async (c) => {
+		const id = c.req.param("id");
+		const set = columns(await c.req.json<Partial<ChecklistBody>>());
+		if (Object.keys(set).length > 0) return update(c, id, set);
+		const [row] = await db.select().from(table).where(eq(table.id, id));
+		return row ? c.json(serialize(row)) : c.json({ error: "not found" }, 404);
+	});
+
+	routes.delete("/:id", async (c) => {
+		const id = c.req.param("id");
+		const row = await db.transaction(async (tx) => {
+			const [gone] = await tx.delete(table).where(eq(table.id, id)).returning();
+			if (gone?.photoUrl)
+				await tx.delete(itemPhotos).where(eq(itemPhotos.itemId, id));
+			return gone;
+		});
+		if (!row) return c.json({ error: "not found" }, 404);
+		publish(collection, "delete", originOf(c));
+		return c.json({ ok: true });
+	});
+
+	routes.put("/photo/:id", async (c) => {
+		const upload = await readUpload(c);
+		if ("error" in upload)
+			return c.json({ error: upload.error }, upload.status);
+		const id = c.req.param("id");
+		const photo = { ...upload, updatedAt: new Date() };
+		const row = await db.transaction(async (tx) => {
+			// The item first: it locks the row, and a photo never outlives it.
+			const [item] = await tx
+				.update(table)
+				.set({
+					photoUrl: `/api/${collection}/photo/${id}?v=${photo.updatedAt.getTime()}`,
+				})
+				.where(eq(table.id, id))
+				.returning();
+			if (item)
+				await tx
+					.insert(itemPhotos)
+					.values({ itemId: id, ...photo })
+					.onConflictDoUpdate({ target: itemPhotos.itemId, set: photo });
+			return item;
+		});
+		if (!row) return c.json({ error: "not found" }, 404);
+		publish(collection, "update", originOf(c));
+		return c.json(serialize(row));
+	});
+
+	routes.delete("/photo/:id", async (c) => {
+		const id = c.req.param("id");
+		const row = await db.transaction(async (tx) => {
+			const [item] = await tx
+				.update(table)
+				.set({ photoUrl: null })
+				.where(eq(table.id, id))
+				.returning();
+			await tx.delete(itemPhotos).where(eq(itemPhotos.itemId, id));
+			return item;
+		});
+		if (!row) return c.json({ error: "not found" }, 404);
+		publish(collection, "update", originOf(c));
+		return c.json(serialize(row));
+	});
+
+	routes.get("/photo/:id", async (c) => {
+		const [photo] = await db
 			.select()
-			.from(todos)
-			.where(eq(todos.id, c.req.param("id")));
-		return row ? c.json(toTodo(row)) : c.json({ error: "not found" }, 404);
-	}
+			.from(itemPhotos)
+			.where(eq(itemPhotos.itemId, c.req.param("id")));
+		return servePhoto(c, photo);
+	});
 
-	const [row] = await db
-		.update(todos)
-		.set(patch)
-		.where(eq(todos.id, c.req.param("id")))
-		.returning();
-	if (!row) return c.json({ error: "not found" }, 404);
+	return routes;
+};
 
-	publish("todo", "update", originOf(c));
-	return c.json(toTodo(row));
-});
-
-todoRoutes.delete("/:id", async (c) => {
-	const [row] = await db
-		.delete(todos)
-		.where(eq(todos.id, c.req.param("id")))
-		.returning();
-	if (!row) return c.json({ error: "not found" }, 404);
-
-	publish("todo", "delete", originOf(c));
-	return c.json({ ok: true });
-});
-
-/** Kept exported for symmetry with the other route modules. */
-export const checklistCollections: ChangedCollection[] = ["groceries", "todo"];
+export const groceryRoutes = checklist("groceries", groceries);
+export const todoRoutes = checklist("todo", todos);

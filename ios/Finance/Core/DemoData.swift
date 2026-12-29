@@ -68,7 +68,8 @@ extension AppStore {
         }
         let items = ["Milk", "Eggs", "Basil", "Parmigiano", "Coffee beans", "Lemons"]
         byYearForDemo(rows.mapValues { $0.sorted(by: Self.newestFirst) },
-                      groceries: items.enumerated().map { ChecklistItem(id: "g\($0)", label: $1, checked: $0 >= 4, category: nil) },
+                      groceries: items.enumerated().map { ChecklistItem(id: "g\($0)", label: $1, checked: $0 >= 4, note: $0 == 0 ? "Lactose-free, 2 bottles" : nil,
+                                                                              photoURL: $0 == 0 ? ProfilePhoto.demoSample() : nil) },
                       todos: [ChecklistItem(id: "t1", label: "Pay condo fees", checked: false),
                               ChecklistItem(id: "t2", label: "Book car service", checked: false)],
                       budgets: Budgets(limits: ["total": 2200, "c1": 320, "c2": 180, "c5": 150, "c4": 140]))

@@ -43,6 +43,13 @@
       "when": 1797774215361,
       "tag": "0005_profile_photos",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798501623555,
+      "tag": "0006_item_notes_photos",
+      "breakpoints": true
     }
   ]
 }

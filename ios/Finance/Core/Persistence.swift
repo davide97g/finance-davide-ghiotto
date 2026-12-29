@@ -4,7 +4,7 @@ import Foundation
 /// Ops are replayed in order; the store keeps at most one create or update per
 /// transaction by folding later edits into the earlier op.
 struct PendingOp: Codable, Identifiable, Hashable {
-    enum Kind: String, Codable { case create, update, delete, recurring, listCreate, listUpdate, listDelete, budgets }
+    enum Kind: String, Codable { case create, update, delete, recurring, listCreate, listUpdate, listDelete, listPhoto, budgets }
 
     var id = UUID()
     var kind: Kind
@@ -15,10 +15,15 @@ struct PendingOp: Codable, Identifiable, Hashable {
     /// Checklist ops: which list, and the item content.
     var list: ChecklistKind?
     var item: ChecklistPayload?
+    /// `listPhoto`: the compressed JPEG to upload; nil removes the photo.
+    var photo: Data?
     var budgets: Budgets?
     /// Held back until then (a delete waits out its undo window).
     var notBefore: Date?
     var attempts = 0
+
+    /// Stands in for the item's `photoURL` until the upload is through.
+    var localPhotoURL: String? { photo == nil ? nil : "local-\(id.uuidString)" }
 }
 
 /// Everything the app needs to open without a network: the last server state

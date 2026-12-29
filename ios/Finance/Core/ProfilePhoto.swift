@@ -68,9 +68,44 @@ final class PhotoCache {
         try? data.write(to: folder.appendingPathComponent(name), options: .atomic)
     }
 
+    /// Memory only: a list photo whose upload is queued (its bytes are in the outbox).
+    func hold(_ image: UIImage, for path: String) { images[path] = image }
+    func drop(_ path: String) { images[path] = nil }
+
     func wipe() {
         images = [:]
         try? FileManager.default.removeItem(at: folder)
+    }
+}
+
+/// Photos of list items: whole (not cropped), at most 1280 px on the long side.
+enum ItemPhoto {
+    static let side: CGFloat = 1280
+    static let maxBytes = 300_000
+
+    /// Shrinks to JPEG, stepping quality down until it fits `maxBytes`.
+    /// Re-drawing bakes the orientation in and drops the EXIF data (location).
+    static func compress(_ image: UIImage) -> (data: Data, image: UIImage)? {
+        let pixels = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        let long = max(pixels.width, pixels.height)
+        guard long > 0 else { return nil }
+        let scale = min(1, side / long)
+        let size = CGSize(width: max(1, (pixels.width * scale).rounded()), height: max(1, (pixels.height * scale).rounded()))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let rendered = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            // JPEG has no transparency: without this a cut-out PNG turns black.
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        var result: Data?
+        for quality in [0.8, 0.7, 0.6, 0.5, 0.4] {
+            result = rendered.jpegData(compressionQuality: quality)
+            if let result, result.count <= maxBytes { break }
+        }
+        return result.map { ($0, rendered) }
     }
 }
 
