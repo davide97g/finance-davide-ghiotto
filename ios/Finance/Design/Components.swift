@@ -264,6 +264,14 @@ struct TransactionRow: View {
                         Text("·")
                         Text(tag.name)
                     }
+                    if let payer = store.otherPayer(transaction) {
+                        Text("·")
+                        Text(payer)
+                    }
+                    if transaction.splitId != nil {
+                        Image(systemName: "arrow.triangle.branch").font(.app(10, .bold))
+                            .accessibilityLabel("part of a split")
+                    }
                     if transaction.recurringId != nil {
                         Image(systemName: "repeat").font(.app(10, .bold))
                     }

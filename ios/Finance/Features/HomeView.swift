@@ -18,6 +18,7 @@ struct HomeView: View {
                     AdaptiveColumns(spacing: 22) {
                         hero(summary: summary, previous: previous, month: month)
                         flows(summary)
+                        if month.isCurrent { ForecastCard().id("forecast") }
                         WrappedHomeCard()
                         BankCard()
                         NetWorthCard().id("networth")
@@ -32,7 +33,7 @@ struct HomeView: View {
             }
             #if DEBUG
             .onAppear {
-                // Simulator screenshots: `-homeAnchor networth|spending|recent`.
+                // Simulator screenshots: `-homeAnchor forecast|networth|spending|recent`.
                 if let anchor = UserDefaults.standard.string(forKey: "homeAnchor") { proxy.scrollTo(anchor, anchor: .top) }
             }
             #endif
@@ -40,6 +41,7 @@ struct HomeView: View {
         .scrollIndicators(.hidden)
         .refreshable { await store.refresh() }
         .modifier(NetWorthHost())
+        .modifier(ForecastHost())
         .background(Theme.canvas)
     }
 

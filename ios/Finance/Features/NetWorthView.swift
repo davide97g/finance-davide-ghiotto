@@ -244,6 +244,7 @@ struct NetWorthView: View {
                     chart(series, points: points)
                     investmentsLink(series)
                     goalCard(series).id("goal")
+                    PotsCard().id("pots")
                 } else if netWorth.isLoading {
                     ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
                 } else {
@@ -256,8 +257,8 @@ struct NetWorthView: View {
             .padding(.bottom, 40)
         }
         #if DEBUG
-        // Simulator screenshots: `-netWorthAnchor goal`.
-        .onAppear { if UserDefaults.standard.string(forKey: "netWorthAnchor") == "goal" { proxy.scrollTo("goal", anchor: .bottom) } }
+        // Simulator screenshots: `-netWorthAnchor goal|pots`.
+        .onAppear { if let anchor = UserDefaults.standard.string(forKey: "netWorthAnchor") { proxy.scrollTo(anchor, anchor: .bottom) } }
         #endif
         }
         .scrollIndicators(.hidden)
@@ -637,7 +638,7 @@ struct GoalEditor: View {
                     Text("Target").font(.app(14, .medium)).foregroundStyle(Theme.ink2)
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("€").font(.display(28, .semibold)).foregroundStyle(Theme.ink3)
-                        TextField("", text: Binding(get: { amount }, set: { amount = Self.clean($0) }),
+                        TextField("", text: Binding(get: { amount }, set: { amount = Keypad.clean($0) }),
                                   prompt: Text("0").foregroundStyle(Theme.ink3))
                             .font(.display(44, .semibold))
                             .keyboardType(.decimalPad)
@@ -723,12 +724,5 @@ struct GoalEditor: View {
         let goal = SavingsGoal(amount: Keypad.value(of: amount), date: hasDate ? DateFormatting.iso(date) : nil,
                                label: name.isEmpty ? nil : name)
         if await netWorth.save(goal) { dismiss() }
-    }
-
-    private static func clean(_ text: String) -> String {
-        let allowed = text.replacingOccurrences(of: ".", with: ",").filter { $0.isNumber || $0 == "," }
-        let parts = allowed.split(separator: ",", maxSplits: 1, omittingEmptySubsequences: false)
-        guard parts.count == 2 else { return String(allowed.prefix(8)) }
-        return "\(parts[0].prefix(8)),\(parts[1].filter(\.isNumber).prefix(2))"
     }
 }

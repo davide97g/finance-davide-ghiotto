@@ -84,6 +84,8 @@ struct NotificationsView: View {
                 toggle("building.columns", "Bank movements", "New ones waiting to be reviewed", \.bank)
                 Divider().padding(.leading, 52)
                 toggle("clock.badge.exclamationmark", "Bank access", "7 days and 1 day before it ends", \.consent)
+                Divider().padding(.leading, 52)
+                toggle("calendar.badge.clock", "Weekly summary", "Monday morning, last week against the usual", \.digest)
             }
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
 

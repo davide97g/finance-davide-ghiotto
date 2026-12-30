@@ -141,6 +141,54 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(rows.count, 1)
     }
 
+    /// The server stored the create but the answer got lost.
+    func testLostAnswerNeverDuplicatesNorDropsTheEdit() async throws {
+        var stored: [String: Transaction] = [:]
+        var loseAnswers = true
+        let server: (URLRequest, Data?) throws -> (Int, Data) = { request, body in
+            let path = request.url?.path ?? ""
+            guard path.contains("/transactions"), let method = request.httpMethod, method != "GET" else { return (200, Data("[]".utf8)) }
+            var id = String(path.split(separator: "/").last!)
+            if method == "DELETE" { stored[id] = nil; return (200, Data(#"{"ok":true}"#.utf8)) }
+            let payload = try JSONDecoder().decode(TransactionPayload.self, from: body!)
+            if method == "POST" {
+                let json = try JSONSerialization.jsonObject(with: body!) as? [String: Any]
+                id = json?["id"] as? String ?? "missing"
+                if stored[id] == nil { stored[id] = Transaction(id: id, payload: payload) }
+            } else {
+                stored[id] = Transaction(id: id, payload: payload)
+            }
+            if loseAnswers { throw URLError(.networkConnectionLost) }
+            return (200, try JSONEncoder().encode(stored[id]!))
+        }
+        StubProtocol.handler = server
+        store.save(payload(4.5), editing: nil, repeatMonthly: false)
+        await settle()
+        XCTAssertEqual(stored.count, 1)
+        store.save(payload(6, "Cappuccino"), editing: rows[0], repeatMonthly: false)
+        await settle()
+        XCTAssertEqual(store.outbox.map(\.kind), [.create, .update])
+
+        loseAnswers = false
+        await store.flush()
+        XCTAssertTrue(store.outbox.isEmpty)
+        XCTAssertEqual(stored.values.map(\.amount), [6])
+        XCTAssertEqual(rows.map(\.amount), [6])
+        let id = try XCTUnwrap(rows.first?.id)
+        XCTAssertNotNil(id.range(of: "^[A-Za-z0-9]{20,40}$", options: .regularExpression))
+
+        // Same loss, then a delete: nothing may stay behind.
+        loseAnswers = true
+        store.save(payload(9, "Tea"), editing: nil, repeatMonthly: false)
+        await settle()
+        store.delete(try XCTUnwrap(rows.first { $0.description == "Tea" }))
+        loseAnswers = false
+        await settle()
+        await store.flush()
+        XCTAssertEqual(stored.values.map(\.amount), [6])
+        XCTAssertEqual(rows.count, 1)
+    }
+
     func testDeletingAnUnsyncedRowSendsNothing() async throws {
         StubProtocol.handler = offline
         store.save(payload(4.5), editing: nil, repeatMonthly: false)

@@ -19,7 +19,12 @@ struct ComposerView: View {
     @State private var tagId: String?
     @State private var repeatMonthly = false
     @State private var saving = false
+    /// uid of who paid; nil is shared.
+    @State private var paidBy: String?
+    /// The parts while splitting; nil when it is one category.
+    @State private var parts: [SplitPart]?
     @FocusState private var noteFocused: Bool
+    @FocusState private var partFocused: String?
 
     init(composer: Composer) {
         self.composer = composer
@@ -31,10 +36,28 @@ struct ComposerView: View {
         _note = State(initialValue: t?.description ?? "")
         _date = State(initialValue: t?.day ?? .now)
         _tagId = State(initialValue: t?.tag)
+        _paidBy = State(initialValue: t == nil ? AppStore.shared.user?.uid : t?.paidBy)
+        #if DEBUG
+        // Simulator screenshots: `-composer details -composerSplit 1`.
+        if t == nil, UserDefaults.standard.bool(forKey: "composerSplit") {
+            _parts = State(initialValue: [SplitPart(id: "c1"), SplitPart(id: "c6", text: "12,9")])
+        }
+        #endif
     }
 
     private var amount: Double { Keypad.value(of: amountText) }
     private var isEditing: Bool { composer.editing != nil }
+    /// A part of an earlier split is edited on its own.
+    private var canSplit: Bool { type == .expense && composer.editing?.splitId == nil }
+    private var isSplitting: Bool { canSplit && parts != nil }
+    private var partAmounts: [Double] {
+        guard let parts, !parts.isEmpty else { return [] }
+        return SplitMath.amounts(total: amount, others: parts.dropFirst().map { Keypad.value(of: $0.text) })
+    }
+    private var canSave: Bool {
+        guard amount > 0, !saving else { return false }
+        return isSplitting ? SplitMath.isValid(total: amount, amounts: partAmounts) : categoryId != nil
+    }
 
     var body: some View {
         ZStack {
@@ -122,6 +145,7 @@ struct ComposerView: View {
                     Haptics.select()
                     withAnimation(.snappy) {
                         type = option
+                        parts = nil
                         if let id = categoryId, store.category(id)?.type != option { categoryId = nil }
                     }
                 } label: {
@@ -175,6 +199,7 @@ struct ComposerView: View {
                 Button {
                     Haptics.tap()
                     noteFocused = false
+                    partFocused = nil
                     step = .amount
                 } label: { RoundIcon(symbol: "chevron.left", size: 44) }
                 Spacer()
@@ -205,7 +230,7 @@ struct ComposerView: View {
                 else { Text(isEditing ? "Save changes" : "Add \(type.label.lowercased())") }
             }
             .buttonStyle(PrimaryButtonStyle())
-            .disabled(categoryId == nil || amount <= 0 || saving)
+            .disabled(!canSave)
             .padding(.horizontal, Theme.pad)
             .padding(.top, 10)
             .padding(.bottom, 8)
@@ -236,17 +261,23 @@ struct ComposerView: View {
     private var categoryGrid: some View {
         let options = store.categories(for: type)
         return VStack(alignment: .leading, spacing: 14) {
-            Text("Category").font(.app(15, .semibold)).foregroundStyle(Theme.ink)
+            HStack {
+                Text("Category").font(.app(15, .semibold)).foregroundStyle(Theme.ink)
+                Spacer()
+                if canSplit, options.count >= 2 { splitButton }
+            }
             if options.isEmpty {
                 Text("No \(type.label.lowercased()) categories yet. Add them from the web app.")
                     .font(.app(14)).foregroundStyle(Theme.ink2)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 14) {
                 ForEach(options) { category in
-                    let selected = categoryId == category.id
+                    let selected = isSplitting ? parts?.contains { $0.id == category.id } == true : categoryId == category.id
                     Button {
                         Haptics.select()
-                        withAnimation(.snappy(duration: 0.2)) { categoryId = category.id }
+                        withAnimation(.snappy(duration: 0.2)) {
+                            if isSplitting { togglePart(category.id) } else { categoryId = category.id }
+                        }
                     } label: {
                         VStack(spacing: 7) {
                             CategoryAvatar(category: category, size: 52)
@@ -272,10 +303,140 @@ struct ComposerView: View {
                         .padding(.top, 4)
                     }
                     .buttonStyle(.pressable)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            if isSplitting { partsList }
+        }
+        .card()
+    }
+
+    // MARK: Split
+
+    private var splitButton: some View {
+        Button {
+            Haptics.select()
+            partFocused = nil
+            withAnimation(.snappy) {
+                if let current = parts {
+                    categoryId = current.first?.id ?? categoryId
+                    parts = nil
+                } else {
+                    parts = categoryId.map { [SplitPart(id: $0)] } ?? []
+                    repeatMonthly = false
+                }
+            }
+        } label: {
+            Label("Split", systemImage: "arrow.triangle.branch")
+                .font(.app(13, .semibold))
+                .foregroundStyle(isSplitting ? Theme.onLime : Theme.ink)
+                .padding(.horizontal, 12)
+                .frame(height: 32)
+                .background(isSplitting ? Theme.lime : Theme.well, in: Capsule())
+        }
+        .buttonStyle(.pressable)
+        .accessibilityAddTraits(isSplitting ? .isSelected : [])
+    }
+
+    private func togglePart(_ id: String) {
+        if let index = parts?.firstIndex(where: { $0.id == id }) {
+            parts?.remove(at: index)
+        } else {
+            parts?.append(SplitPart(id: id))
+        }
+    }
+
+    @ViewBuilder
+    private var partsList: some View {
+        let current = parts ?? []
+        VStack(alignment: .leading, spacing: 0) {
+            Divider().overlay(Theme.line).padding(.bottom, 8)
+            if current.count < 2 {
+                Text("Choose two or more categories, then type how much went to each.").font(.app(14)).foregroundStyle(Theme.ink2).padding(.vertical, 8)
+            } else {
+                let amounts = partAmounts
+                ForEach(Array(current.enumerated()), id: \.element.id) { index, part in
+                    HStack(spacing: 12) {
+                        CategoryAvatar(category: store.category(part.id), size: 34)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(store.category(part.id)?.title ?? "—").font(.app(15, .medium)).foregroundStyle(Theme.ink).lineLimit(1)
+                            if index == 0 { Text("What remains").font(.app(12)).foregroundStyle(Theme.ink2) }
+                        }
+                        Spacer(minLength: 8)
+                        if index == 0 {
+                            Text(Money.format(amounts[0])).font(.display(16, .semibold))
+                                .foregroundStyle(amounts[0] > 0 ? Theme.ink : Theme.expense)
+                        } else {
+                            partField(part.id)
+                        }
+                    }
+                    .frame(minHeight: 50)
+                }
+                if let first = amounts.first, first <= 0 {
+                    Text("The parts add up to more than \(Money.format(amount)).")
+                        .font(.app(12, .medium)).foregroundStyle(Theme.expense).padding(.top, 4)
                 }
             }
         }
-        .card()
+    }
+
+    private func partField(_ id: String) -> some View {
+        HStack(spacing: 4) {
+            Text("€").foregroundStyle(Theme.ink3)
+            TextField("", text: Binding(
+                get: { parts?.first { $0.id == id }?.text ?? "" },
+                set: { text in
+                    guard let index = parts?.firstIndex(where: { $0.id == id }) else { return }
+                    parts?[index].text = Keypad.clean(text)
+                }), prompt: Text("0,00").foregroundStyle(Theme.ink3))
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .focused($partFocused, equals: id)
+                .accessibilityLabel("Amount for \(store.category(id)?.title ?? "category")")
+        }
+        .font(.display(16, .semibold))
+        .padding(.horizontal, 12)
+        .frame(width: 124, height: 40)
+        .background(Theme.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    // MARK: Details
+
+    /// Who paid: each member, or shared.
+    private var payerRow: some View {
+        row("person.2") {
+            HStack(spacing: 8) {
+                Text(type == .expense ? "Paid by" : "Received by").foregroundStyle(Theme.ink)
+                Spacer(minLength: 4)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(store.members) { member in payerChip(member.name, member.uid) }
+                        payerChip("Shared", nil)
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .defaultScrollAnchor(.trailing)
+                .fixedSize(horizontal: store.members.count <= 2, vertical: true)
+            }
+        }
+    }
+
+    private func payerChip(_ title: String, _ uid: String?) -> some View {
+        // A payer who left the household reads as shared, but is kept unless changed.
+        let selected = uid == nil ? store.member(paidBy) == nil : paidBy == uid
+        return Button {
+            Haptics.select()
+            paidBy = uid
+        } label: {
+            Text(title)
+                .font(.app(13, .semibold))
+                .foregroundStyle(selected ? Theme.onLime : Theme.ink)
+                .padding(.horizontal, 11)
+                .frame(height: 30)
+                .background(selected ? Theme.lime : Theme.well, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var detailsCard: some View {
@@ -297,6 +458,10 @@ struct ComposerView: View {
                         .labelsHidden()
                 }
             }
+            if store.members.count >= 2 {
+                Divider().padding(.leading, 52)
+                payerRow
+            }
             Divider().padding(.leading, 52)
             row("number") {
                 Menu {
@@ -317,12 +482,15 @@ struct ComposerView: View {
                     Toggle(isOn: $repeatMonthly) {
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Repeat monthly").foregroundStyle(Theme.ink)
-                            Text("On day \(Calendar.current.component(.day, from: date)) of every month")
+                            Text(isSplitting ? "Not available while splitting"
+                                 : "On day \(Calendar.current.component(.day, from: date)) of every month")
                                 .font(.app(12)).foregroundStyle(Theme.ink2)
                         }
                     }
                     .tint(Theme.income)
+                    .disabled(isSplitting)
                 }
+                .opacity(isSplitting ? 0.5 : 1)
             }
         }
         .font(.app(16, .medium))
@@ -413,16 +581,23 @@ struct ComposerView: View {
     // MARK: Save
 
     private func save() {
-        guard let categoryId, amount > 0, !saving else { return }
+        guard canSave, let category = isSplitting ? parts?.first?.id : categoryId else { return }
         saving = true
         noteFocused = false
+        partFocused = nil
         let payload = TransactionPayload(
             date: date, amount: amount, description: note.trimmingCharacters(in: .whitespacesAndNewlines),
-            category: categoryId, type: type, tag: tagId,
+            category: category, type: type, tag: tagId,
             recurringId: composer.editing?.recurringId,
-            createdAt: composer.editing?.createdAt ?? Date.now.timeIntervalSince1970 * 1000)
+            createdAt: composer.editing?.createdAt ?? Date.now.timeIntervalSince1970 * 1000,
+            // "" says shared out loud: left out, the server would name a payer.
+            paidBy: paidBy ?? "", splitId: composer.editing?.splitId)
         // Applied locally at once and queued; the outbox syncs it now or later.
-        let alert = store.save(payload, editing: composer.editing, repeatMonthly: repeatMonthly)
+        let alert = if isSplitting, let parts {
+            store.saveSplit(SplitMath.payloads(of: payload, categories: parts.map(\.id), amounts: partAmounts), editing: composer.editing)
+        } else {
+            store.save(payload, editing: composer.editing, repeatMonthly: repeatMonthly)
+        }
         let done = isEditing ? "Saved" : "\(type.label) added"
         if let alert {
             Haptics.warning()
@@ -475,6 +650,14 @@ struct Keypad: View {
             if parts.count == 1, parts[0].count >= 7 { return }
             if text == "0" { text = key } else { text += key }
         }
+    }
+
+    /// What a keyboard typed, kept to digits, one comma and two decimals.
+    static func clean(_ text: String) -> String {
+        let allowed = text.replacingOccurrences(of: ".", with: ",").filter { $0.isNumber || $0 == "," }
+        let parts = allowed.split(separator: ",", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return String(allowed.prefix(8)) }
+        return "\(parts[0].prefix(8)),\(parts[1].filter(\.isNumber).prefix(2))"
     }
 
     static func value(of text: String) -> Double {
