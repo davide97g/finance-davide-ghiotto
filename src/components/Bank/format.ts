@@ -15,6 +15,14 @@ interface MovementLike {
 export const payee = (m: MovementLike) =>
 	(m.counterparty?.trim() ? m.counterparty : m.description) || "Movement";
 
+/** The bank's text, when it says more than the title already does. */
+export const memo = (m: MovementLike) => {
+	const text = m.description.trim();
+	return text && text.toLowerCase() !== payee(m).trim().toLowerCase()
+		? text
+		: null;
+};
+
 export const isEuro = (m: MovementLike) => m.currency === "EUR";
 
 /** Euros for totals and display; null while a foreign rate is unknown. */

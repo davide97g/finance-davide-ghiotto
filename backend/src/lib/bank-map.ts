@@ -22,6 +22,26 @@ const sha256 = (value: string) =>
 	new Bun.CryptoHasher("sha256").update(value).digest("hex").slice(0, 32);
 
 /**
+ * What the movement was for: the remittance text, else the bank's note, else
+ * the kind of movement ("Card payment"). The payee is the last resort, since
+ * the apps already show it as the title.
+ */
+export const describe = (
+	item: Pick<
+		BankTransaction,
+		"remittance_information" | "note" | "bank_transaction_code"
+	>,
+	counterparty: string | null,
+) =>
+	(
+		clean((item.remittance_information ?? []).join(" ")) ??
+		clean(item.note) ??
+		clean(item.bank_transaction_code?.description) ??
+		counterparty ??
+		""
+	).slice(0, 500);
+
+/**
  * Only booked movements: a pending card payment changes amount or reference
  * when it books, and would then show up twice.
  *
@@ -52,11 +72,6 @@ export const mapTransactions = (
 			outgoing ? item.creditor?.name : item.debtor?.name,
 		);
 		const remittance = clean((item.remittance_information ?? []).join(" "));
-		const description =
-			remittance ??
-			counterparty ??
-			clean(item.bank_transaction_code?.description) ??
-			"";
 
 		let externalId = clean(item.entry_reference);
 		if (!externalId) {
@@ -79,7 +94,7 @@ export const mapTransactions = (
 			currency: item.transaction_amount.currency,
 			type: outgoing ? "expense" : "earning",
 			counterparty,
-			description: description.slice(0, 500),
+			description: describe(item, counterparty),
 			raw: item,
 		});
 	}

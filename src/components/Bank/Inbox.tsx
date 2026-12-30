@@ -37,6 +37,7 @@ import {
 	dayShort,
 	eur,
 	foreignText,
+	memo,
 	payee,
 } from "./format";
 
@@ -159,7 +160,10 @@ export default function Inbox({
 								movement={m}
 								dismissed={showDismissed}
 								busy={!!busy[m.id]}
-								onImport={() => setImporting(m)}
+								onOpen={() => {
+									haptic(4);
+									setImporting(m);
+								}}
 								onLink={() => {
 									const match = m.match;
 									if (match) void run([m.id], () => Bank.link(m.id, match.id));
@@ -172,7 +176,7 @@ export default function Inbox({
 				</div>
 			)}
 
-			<ImportSheet
+			<ReviewSheet
 				movement={importing}
 				onClose={() => setImporting(null)}
 				onDone={(id) => {
@@ -188,7 +192,7 @@ function InboxRow({
 	movement: m,
 	dismissed,
 	busy,
-	onImport,
+	onOpen,
 	onLink,
 	onDismiss,
 	onRestore,
@@ -196,7 +200,8 @@ function InboxRow({
 	movement: BankMovement;
 	dismissed: boolean;
 	busy: boolean;
-	onImport: () => void;
+	/** The detail sheet, where it is imported or dismissed. */
+	onOpen: () => void;
 	onLink: () => void;
 	onDismiss: () => void;
 	onRestore: () => void;
@@ -215,7 +220,12 @@ function InboxRow({
 
 	return (
 		<div className={cn("px-4 py-3.5", busy && "opacity-50")}>
-			<div className="flex items-center gap-3">
+			<button
+				type="button"
+				disabled={busy}
+				onClick={onOpen}
+				className="flex w-full items-center gap-3 text-left transition-opacity active:opacity-70"
+			>
 				<span
 					className="grid h-[42px] w-[42px] shrink-0 place-items-center rounded-full text-[16px] font-bold"
 					style={{ background: tint(color, 0.14), color }}
@@ -224,9 +234,20 @@ function InboxRow({
 					{BankName.initial(m.aspspName)}
 				</span>
 				<span className="min-w-0 flex-1">
-					<span className="block truncate text-[15px] font-semibold text-ink">
+					<span
+						className={cn(
+							"text-[15px] font-semibold text-ink",
+							// No payee: the title is the bank's text, which runs long.
+							m.counterparty?.trim() ? "block truncate" : "line-clamp-2",
+						)}
+					>
 						{payee(m)}
 					</span>
+					{memo(m) && (
+						<span className="mt-0.5 block truncate text-[13px] text-ink-2">
+							{memo(m)}
+						</span>
+					)}
 					<span className="mt-[3px] block truncate text-[12px] font-medium text-ink-3">
 						{BankName.short(m.aspspName)} · {dayShort(m.date)}
 					</span>
@@ -246,7 +267,7 @@ function InboxRow({
 						</span>
 					)}
 				</span>
-			</div>
+			</button>
 			<div className="mt-3 flex items-center gap-2">
 				{dismissed ? (
 					<button
@@ -274,7 +295,7 @@ function InboxRow({
 						<button
 							type="button"
 							disabled={busy}
-							onClick={onImport}
+							onClick={onOpen}
 							className={cn(
 								"pressable flex h-[34px] min-w-0 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold",
 								m.match ? "bg-well text-ink" : "bg-lime text-on-lime",
@@ -313,10 +334,12 @@ function InboxRow({
 }
 
 /**
- * Category (preselected from the last import of the same payee), description
- * and tag, then `POST /bank/transactions/:id/import`.
+ * One movement up close: amount, bank, date and the bank's text, with
+ * everything that can be done about it. Import takes a category (preselected
+ * from the last import of the same payee), description and tag; a dismissed
+ * movement can only be restored.
  */
-function ImportSheet({
+export function ReviewSheet({
 	movement,
 	onClose,
 	onDone,
@@ -329,11 +352,11 @@ function ImportSheet({
 		<Sheet
 			open={!!movement}
 			onOpenChange={(open) => !open && onClose()}
-			title={movement ? payee(movement) : "Import"}
+			title={movement ? payee(movement) : "Movement"}
 			height="large"
 		>
 			{movement && (
-				<ImportForm
+				<ReviewForm
 					key={movement.id}
 					movement={movement}
 					onClose={onClose}
@@ -344,7 +367,7 @@ function ImportSheet({
 	);
 }
 
-function ImportForm({
+function ReviewForm({
 	movement: m,
 	onClose,
 	onDone,
@@ -360,24 +383,35 @@ function ImportForm({
 	const categories = useCategoriesFor(m.type);
 	const tags = useTagStore((s) => s.tags);
 
-	const save = async () => {
-		if (!category || saving) return;
+	const dismissed = m.status === "dismissed";
+	const match = m.match;
+
+	const act = async (action: () => Promise<unknown>, done: string) => {
+		if (saving) return;
 		setSaving(true);
 		try {
-			const saved = await Bank.importMovement(m.id, {
-				category,
-				description: note.trim(),
-				tag,
-			});
-			adoptTransaction(saved);
+			await action();
 			haptic(12);
-			toast.success("Imported");
+			toast.success(done);
 			onDone(m.id);
 			onClose();
 		} catch (error) {
 			toast.error(errorText(error));
 			setSaving(false);
 		}
+	};
+
+	const save = () => {
+		if (!category) return;
+		void act(async () => {
+			adoptTransaction(
+				await Bank.importMovement(m.id, {
+					category,
+					description: note.trim(),
+					tag,
+				}),
+			);
+		}, "Imported");
 	};
 
 	return (
@@ -421,74 +455,135 @@ function ImportForm({
 					)}
 				</div>
 
-				<input
-					value={note}
-					onChange={(e) => setNote(e.target.value)}
-					placeholder="Description"
-					aria-label="Description"
-					className="mt-5 h-[52px] w-full rounded-full bg-surface px-[18px] text-[16px] text-ink outline-none placeholder:text-ink-3 focus:ring-2 focus:ring-lime"
-				/>
-
-				<p className="mt-5 text-[13px] font-semibold text-ink-3">Category</p>
-				<div className="mt-3 grid grid-cols-4 gap-x-2.5 gap-y-3.5">
-					{categories.map((c) => {
-						const on = category === c.id;
-						return (
-							<button
-								key={c.id}
-								type="button"
-								aria-pressed={on}
-								onClick={() => {
-									haptic(4);
-									setCategory(c.id);
-								}}
-								className="pressable flex min-w-0 flex-col items-center gap-1.5"
-							>
-								<span
-									className={cn(
-										"rounded-full ring-offset-[3px] ring-offset-canvas transition-shadow",
-										on ? "ring-[3px] ring-lime" : "ring-0",
-									)}
-								>
-									<CategoryAvatar category={c} size={50} />
-								</span>
-								<span
-									className={cn(
-										"w-full truncate text-center text-[12px]",
-										on ? "font-semibold text-ink" : "font-medium text-ink-2",
-									)}
-								>
-									{categoryTitle(c)}
-								</span>
-							</button>
-						);
-					})}
+				<div className="mt-5 rounded-card bg-surface px-[18px] py-3.5">
+					<p className="text-[12px] font-medium text-ink-3">From the bank</p>
+					<p className="mt-1 select-text break-words text-[15px] text-ink">
+						{m.description.trim() || "No description"}
+					</p>
 				</div>
 
-				{tags.length > 0 && (
-					<label className="pressable relative mt-5 inline-flex h-11 items-center gap-2 rounded-full bg-surface px-4 text-[15px] font-medium text-ink">
-						<TagIcon className="h-4 w-4 text-ink-2" strokeWidth={2.4} />
-						{tags.find((t) => t.id === tag)?.name ?? "Add a tag"}
-						<select
-							aria-label="Tag"
-							value={tag ?? ""}
-							onChange={(e) => setTag(e.target.value || null)}
-							className="absolute inset-0 cursor-pointer opacity-0"
-						>
-							<option value="">No tag</option>
-							{tags.map((t) => (
-								<option key={t.id} value={t.id}>
-									{t.name}
-								</option>
-							))}
-						</select>
-					</label>
+				{!dismissed && match && (
+					<button
+						type="button"
+						disabled={saving}
+						onClick={() => void act(() => Bank.link(m.id, match.id), "Linked")}
+						className="pressable mt-3 flex h-11 max-w-full items-center gap-2 rounded-full bg-surface px-4 text-[15px] font-medium text-ink"
+					>
+						<Link2 className="h-4 w-4 shrink-0" strokeWidth={2.4} />
+						<span className="truncate">
+							Same as “
+							{match.description ||
+								categoryTitle(
+									categories.find((c) => c.id === match.category),
+								) ||
+								"entry"}
+							”
+						</span>
+					</button>
+				)}
+
+				{!dismissed && (
+					<>
+						<input
+							value={note}
+							onChange={(e) => setNote(e.target.value)}
+							placeholder="Description"
+							aria-label="Description"
+							className="mt-5 h-[52px] w-full rounded-full bg-surface px-[18px] text-[16px] text-ink outline-none placeholder:text-ink-3 focus:ring-2 focus:ring-lime"
+						/>
+
+						<p className="mt-5 text-[13px] font-semibold text-ink-3">
+							Category
+						</p>
+						<div className="mt-3 grid grid-cols-4 gap-x-2.5 gap-y-3.5">
+							{categories.map((c) => {
+								const on = category === c.id;
+								return (
+									<button
+										key={c.id}
+										type="button"
+										aria-pressed={on}
+										onClick={() => {
+											haptic(4);
+											setCategory(c.id);
+										}}
+										className="pressable flex min-w-0 flex-col items-center gap-1.5"
+									>
+										<span
+											className={cn(
+												"rounded-full ring-offset-[3px] ring-offset-canvas transition-shadow",
+												on ? "ring-[3px] ring-lime" : "ring-0",
+											)}
+										>
+											<CategoryAvatar category={c} size={50} />
+										</span>
+										<span
+											className={cn(
+												"w-full truncate text-center text-[12px]",
+												on
+													? "font-semibold text-ink"
+													: "font-medium text-ink-2",
+											)}
+										>
+											{categoryTitle(c)}
+										</span>
+									</button>
+								);
+							})}
+						</div>
+
+						{tags.length > 0 && (
+							<label className="pressable relative mt-5 inline-flex h-11 items-center gap-2 rounded-full bg-surface px-4 text-[15px] font-medium text-ink">
+								<TagIcon className="h-4 w-4 text-ink-2" strokeWidth={2.4} />
+								{tags.find((t) => t.id === tag)?.name ?? "Add a tag"}
+								<select
+									aria-label="Tag"
+									value={tag ?? ""}
+									onChange={(e) => setTag(e.target.value || null)}
+									className="absolute inset-0 cursor-pointer opacity-0"
+								>
+									<option value="">No tag</option>
+									{tags.map((t) => (
+										<option key={t.id} value={t.id}>
+											{t.name}
+										</option>
+									))}
+								</select>
+							</label>
+						)}
+					</>
 				)}
 			</div>
 			<div className="shrink-0 px-5 pb-[max(12px,env(safe-area-inset-bottom))] pt-2">
-				<PrimaryButton disabled={!category || saving} onClick={save}>
-					{saving ? <Loader2 className="h-5 w-5 animate-spin" /> : "Import"}
-				</PrimaryButton>
+				{dismissed ? (
+					<PrimaryButton
+						disabled={saving}
+						onClick={() =>
+							void act(() => Bank.setStatus([m.id], "new"), "Back in To review")
+						}
+					>
+						Restore
+					</PrimaryButton>
+				) : (
+					<div className="flex gap-2.5">
+						<PrimaryButton
+							className="flex-1 bg-surface text-ink"
+							disabled={saving}
+							onClick={() =>
+								void act(() => Bank.setStatus([m.id], "dismissed"), "Dismissed")
+							}
+						>
+							Dismiss
+						</PrimaryButton>
+						<PrimaryButton
+							className="flex-1"
+							disabled={!category || saving}
+							onClick={save}
+						>
+							{saving ? <Loader2 className="h-5 w-5 animate-spin" /> : "Import"}
+						</PrimaryButton>
+					</div>
+				)}
 			</div>
 		</div>
 	);

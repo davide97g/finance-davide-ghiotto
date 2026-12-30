@@ -4,13 +4,14 @@
  * or dismissed. Re-running is safe: rows are unique per account and
  * external id, so a repeated window only adds what is new.
  */
-import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { db } from "../db/client";
 import { bankAccounts, bankSessions, bankTransactions } from "../db/schema";
 import { recordBalanceSnapshots } from "./balance-snapshots";
-import { daysBefore, mapTransactions, pickBalance } from "./bank-map";
+import { daysBefore, describe, mapTransactions, pickBalance } from "./bank-map";
 import { autoMatch } from "./bank-match";
 import {
+	type BankTransaction,
 	type CreatedSession,
 	EnableBanking,
 	isConfigured,
@@ -170,6 +171,39 @@ const syncAccount = async (
 	}
 };
 
+/**
+ * Movements stored with no text of their own (empty, or a copy of the payee)
+ * get it from the saved bank payload, when that has any.
+ */
+const fillDescriptions = async () => {
+	const rows = await db
+		.select({
+			id: bankTransactions.id,
+			counterparty: bankTransactions.counterparty,
+			description: bankTransactions.description,
+			raw: bankTransactions.raw,
+		})
+		.from(bankTransactions)
+		.where(
+			or(
+				eq(bankTransactions.description, ""),
+				eq(bankTransactions.description, bankTransactions.counterparty),
+			),
+		);
+	let filled = 0;
+	for (const row of rows) {
+		const description = describe(row.raw as BankTransaction, row.counterparty);
+		if (description === row.description) continue;
+		await db
+			.update(bankTransactions)
+			.set({ description })
+			.where(eq(bankTransactions.id, row.id));
+		filled++;
+	}
+	if (filled) publish("bank", "update");
+	return filled;
+};
+
 const today = () => new Date().toISOString().slice(0, 10);
 
 const balanceInEur = async (amount: string, currency: string | null) => {
@@ -319,6 +353,17 @@ export const startBankScheduler = () => {
 			.catch((error) => console.error("bank sync failed", message(error)));
 	setTimeout(tick, 60_000);
 	setInterval(tick, HOUR_MS);
+	setTimeout(
+		() =>
+			fillDescriptions()
+				.then((n) => {
+					if (n) console.log(`bank: ${n} description(s) filled in`);
+				})
+				.catch((error) =>
+					console.error("bank: filling descriptions failed", message(error)),
+				),
+		10_000,
+	);
 	// Fills euro amounts and matches once at boot, even with no sync due.
 	setTimeout(() => void reconcileBank(), 20_000);
 };

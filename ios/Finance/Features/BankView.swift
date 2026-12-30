@@ -12,6 +12,7 @@ struct BankView: View {
     @State private var query = ""
     @State private var expanded: String?
     @State private var showInbox = false
+    @State private var reviewing: InboxMovement?
 
     var body: some View {
         let status = bank.status
@@ -55,13 +56,24 @@ struct BankView: View {
             }
         }
         .refreshable { await reload(full: true) }
-        .task { await reload(full: true) }
+        .task {
+            await reload(full: true)
+            #if DEBUG
+            // Simulator screenshots: `-initialTab bank -bankReview 1`.
+            if UserDefaults.standard.bool(forKey: "bankReview") { reviewing = bank.inbox.first }
+            #endif
+        }
         .task(id: "\(month.id)|\(account ?? "")|\(query)") {
             if !query.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
             guard !Task.isCancelled else { return }
             await bank.loadMonth(month, account: account, query: query)
         }
         .navigationDestination(isPresented: $showInbox) { InboxView() }
+        .sheet(item: $reviewing) { movement in
+            ReviewSheet(movement: movement)
+                .presentationDetents([.large])
+                .presentationCornerRadius(34)
+        }
     }
 
     private func reload(full: Bool) async {
@@ -290,7 +302,10 @@ struct BankView: View {
                 }
                 .frame(width: 42, height: 42)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(movement.payee).font(.app(15, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                    Text(movement.payee).font(.app(15, .semibold)).foregroundStyle(Theme.ink).lineLimit(movement.counterparty?.isEmpty == false ? 1 : 2)
+                    if let memo = movement.memo {
+                        Text(memo).font(.app(13)).foregroundStyle(Theme.ink2).lineLimit(1)
+                    }
                     HStack(spacing: 6) {
                         Text("\(Bank.short(movement.aspspName))\(movement.iban.map { " ·\(String($0.suffix(4)))" } ?? "")")
                         badge(movement, category: category)
@@ -334,10 +349,15 @@ struct BankView: View {
         .contentShape(Rectangle())
         .onTapGesture {
             Haptics.select()
+            if movement.status == .new {
+                // The inbox row carries the category guess and the match.
+                reviewing = bank.inbox.first { $0.id == movement.id } ?? movement.asInbox
+                return
+            }
             withAnimation(.snappy) { expanded = open ? nil : movement.id }
         }
         .accessibilityElement(children: open ? .contain : .combine)
-        .accessibilityHint(open ? "Hides details" : "Shows details")
+        .accessibilityHint(movement.status == .new ? "Opens it to import or dismiss" : open ? "Hides details" : "Shows details")
     }
 
     /// How the movement got its transaction, and the way back for a link.
@@ -420,6 +440,11 @@ struct InboxView: View {
             }
             ForEach(rows) { movement in
                 InboxRow(movement: movement, dismissed: showDismissed) { importing = movement }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        Haptics.select()
+                        importing = movement
+                    }
                     .listRowBackground(Theme.surface)
                     .listRowSeparatorTint(Theme.line)
                     .swipeActions(edge: .trailing) {
@@ -464,7 +489,7 @@ struct InboxView: View {
         .refreshable { await showDismissed ? bank.loadDismissed() : bank.loadInbox() }
         .task(id: showDismissed) { await showDismissed ? bank.loadDismissed() : bank.loadInbox() }
         .sheet(item: $importing) { movement in
-            ImportSheet(movement: movement)
+            ReviewSheet(movement: movement)
                 .presentationDetents([.large])
                 .presentationCornerRadius(34)
         }
@@ -488,7 +513,10 @@ private struct InboxRow: View {
                 }
                 .frame(width: 42, height: 42)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(movement.payee).font(.app(15, .semibold)).lineLimit(1)
+                    Text(movement.payee).font(.app(15, .semibold)).lineLimit(movement.counterparty?.isEmpty == false ? 1 : 2)
+                    if let memo = movement.memo {
+                        Text(memo).font(.app(13)).foregroundStyle(Theme.ink2).lineLimit(1)
+                    }
                     Text("\(Bank.short(movement.aspspName)) · \(DateFormatting.day(from: movement.date)?.formatted(.dateTime.day().month()) ?? movement.date)")
                         .font(.app(12, .medium)).foregroundStyle(Theme.ink3)
                 }
@@ -544,9 +572,11 @@ private struct InboxRow: View {
     }
 }
 
-/// Category (preselected from the last import of the same payee),
-/// description and tag, then `POST /bank/transactions/:id/import`.
-private struct ImportSheet: View {
+/// One movement up close: amount, bank, date and the bank's text, with
+/// everything that can be done about it. Import takes a category (preselected
+/// from the last import of the same payee), description and tag; a dismissed
+/// movement can only be restored.
+private struct ReviewSheet: View {
     @Environment(BankStore.self) private var bank
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -555,6 +585,8 @@ private struct ImportSheet: View {
     @State private var note = ""
     @State private var tag: String?
     @State private var saving = false
+
+    private var dismissed: Bool { movement.status == .dismissed }
 
     var body: some View {
         NavigationStack {
@@ -577,42 +609,16 @@ private struct ImportSheet: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 8)
 
-                    TextField("", text: $note, prompt: Text("Description").foregroundStyle(Theme.ink3))
-                        .font(.app(16))
-                        .padding(.horizontal, 18)
-                        .frame(height: 52)
-                        .background(Theme.surface, in: Capsule())
-
-                    Text("Category").font(.app(13, .semibold)).foregroundStyle(Theme.ink3)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 14) {
-                        ForEach(store.categories(for: movement.type)) { item in
-                            let on = category == item.id
-                            Button {
-                                Haptics.select()
-                                category = item.id
-                            } label: {
-                                VStack(spacing: 6) {
-                                    CategoryAvatar(category: item, size: 50)
-                                        .overlay(Circle().stroke(on ? Theme.lime : .clear, lineWidth: 3).padding(-3))
-                                    Text(item.title).font(.app(12, on ? .semibold : .medium))
-                                        .foregroundStyle(on ? Theme.ink : Theme.ink2).lineLimit(1)
-                                }
-                            }
-                            .buttonStyle(.pressable)
-                        }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("From the bank").font(.app(12, .medium)).foregroundStyle(Theme.ink3)
+                        Text(movement.description.isEmpty ? "No description" : movement.description)
+                            .font(.app(15)).foregroundStyle(Theme.ink)
+                            .textSelection(.enabled)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .card(padding: 16)
 
-                    if !store.tags.isEmpty {
-                        Menu {
-                            Button("No tag") { tag = nil }
-                            ForEach(store.tags) { item in Button(item.name) { tag = item.id } }
-                        } label: {
-                            Label(store.tag(tag)?.name ?? "Add a tag", systemImage: "tag")
-                                .font(.app(15, .medium)).foregroundStyle(Theme.ink)
-                                .padding(.horizontal, 16).frame(height: 44)
-                                .background(Theme.surface, in: Capsule())
-                        }
-                    }
+                    if !dismissed { form }
                 }
                 .padding(.horizontal, Theme.pad)
                 .padding(.bottom, 100)
@@ -624,30 +630,109 @@ private struct ImportSheet: View {
                 ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
             }
             .safeAreaInset(edge: .bottom) {
-                Button {
-                    guard let category else { return }
-                    saving = true
-                    Task {
-                        let done = await bank.importMovement(movement, category: category,
-                                                             description: note.trimmingCharacters(in: .whitespaces), tag: tag)
-                        saving = false
-                        if done {
-                            store.show(.success("Imported"))
-                            dismiss()
-                        }
-                    }
-                } label: {
-                    if saving { ProgressView().tint(Theme.onLime) } else { Text("Import") }
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(category == nil || saving)
-                .opacity(category == nil ? 0.5 : 1)
+                actions
                 .padding(.horizontal, Theme.pad)
                 .padding(.bottom, 8)
             }
             .onAppear {
                 note = movement.payee
                 category = movement.suggestedCategory
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var form: some View {
+        if let match = movement.match {
+            Button {
+                run("Linked") { await bank.link(movement, to: match) }
+            } label: {
+                Label("Same as “\(match.description.isEmpty ? (store.category(match.category)?.title ?? "entry") : match.description)”",
+                      systemImage: "link")
+                    .lineLimit(1)
+                    .font(.app(15, .medium)).foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 16).frame(height: 44)
+                    .background(Theme.surface, in: Capsule())
+            }
+            .disabled(saving)
+        }
+
+        TextField("", text: $note, prompt: Text("Description").foregroundStyle(Theme.ink3))
+            .font(.app(16))
+            .padding(.horizontal, 18)
+            .frame(height: 52)
+            .background(Theme.surface, in: Capsule())
+
+        Text("Category").font(.app(13, .semibold)).foregroundStyle(Theme.ink3)
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 14) {
+            ForEach(store.categories(for: movement.type)) { item in
+                let on = category == item.id
+                Button {
+                    Haptics.select()
+                    category = item.id
+                } label: {
+                    VStack(spacing: 6) {
+                        CategoryAvatar(category: item, size: 50)
+                            .overlay(Circle().stroke(on ? Theme.lime : .clear, lineWidth: 3).padding(-3))
+                        Text(item.title).font(.app(12, on ? .semibold : .medium))
+                            .foregroundStyle(on ? Theme.ink : Theme.ink2).lineLimit(1)
+                    }
+                }
+                .buttonStyle(.pressable)
+            }
+        }
+
+        if !store.tags.isEmpty {
+            Menu {
+                Button("No tag") { tag = nil }
+                ForEach(store.tags) { item in Button(item.name) { tag = item.id } }
+            } label: {
+                Label(store.tag(tag)?.name ?? "Add a tag", systemImage: "tag")
+                    .font(.app(15, .medium)).foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 16).frame(height: 44)
+                    .background(Theme.surface, in: Capsule())
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if dismissed {
+            Button("Restore") {
+                run("Back in To review") { await bank.setStatus([movement.id], to: .new); return true }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(saving)
+        } else {
+            HStack(spacing: 10) {
+                Button("Dismiss") {
+                    run("Dismissed") { await bank.setStatus([movement.id], to: .dismissed); return true }
+                }
+                .buttonStyle(PrimaryButtonStyle(fill: Theme.surface, ink: Theme.ink))
+                .disabled(saving)
+                Button {
+                    guard let category else { return }
+                    run("Imported") {
+                        await bank.importMovement(movement, category: category,
+                                                  description: note.trimmingCharacters(in: .whitespaces), tag: tag)
+                    }
+                } label: {
+                    if saving { ProgressView().tint(Theme.onLime) } else { Text("Import") }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(category == nil || saving)
+            }
+        }
+    }
+
+    private func run(_ message: String, _ action: @escaping () async -> Bool) {
+        saving = true
+        Task {
+            let done = await action()
+            saving = false
+            if done {
+                store.show(.success(message))
+                dismiss()
             }
         }
     }

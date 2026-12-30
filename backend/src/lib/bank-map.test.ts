@@ -44,6 +44,16 @@ describe("mapTransactions", () => {
 		expect(row.description).toBe("ACME SpA");
 	});
 
+	test("no remittance text: the bank's note, then the kind of movement", () => {
+		const bare = tx({
+			remittance_information: null,
+			bank_transaction_code: { description: "Card payment" },
+		});
+		const [kind, note] = mapTransactions([bare, { ...bare, note: "Table 4" }]);
+		expect(kind.description).toBe("Card payment");
+		expect(note.description).toBe("Table 4");
+	});
+
 	test("negative amount without indicator is an expense, stored positive", () => {
 		const [row] = mapTransactions([
 			tx({

@@ -9,7 +9,7 @@ import {
 	Sparkles,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bank, type MovementsPage } from "../../api/bank";
+import { Bank, type BankMovement, type MovementsPage } from "../../api/bank";
 import { onCollectionChange } from "../../api/realtime";
 import { BankName, errorText, last4 } from "../../features/bank/store";
 import { cn } from "../../lib/utils";
@@ -33,15 +33,18 @@ import {
 	eur,
 	foreignText,
 	isEuro,
+	memo,
 	payee,
 	signedAmount,
 } from "./format";
+import { ReviewSheet } from "./Inbox";
 
 type Movement = MovementsPage["movements"][number];
 
 /**
  * "Movements" of BankView.swift: month switcher (no future), In/Out/Net
- * tiles and the day-grouped list with rows that open for details.
+ * tiles and the day-grouped list. A row opens for details; one still to
+ * review opens the sheet that imports or dismisses it.
  */
 export default function Movements({
 	month,
@@ -57,7 +60,7 @@ export default function Movements({
 	query: string;
 	/** Bumped by the page after its own writes (the change feed skips them). */
 	version: number;
-	/** After an unlink: the page re-reads the status (inbox count). */
+	/** After an unlink or a review: the page re-reads the status (inbox count). */
 	onChanged?: () => void;
 }) {
 	const [q, setQ] = useState(query.trim());
@@ -65,6 +68,9 @@ export default function Movements({
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 	const [expanded, setExpanded] = useState<string | null>(null);
+	const [reviewing, setReviewing] = useState<BankMovement | null>(null);
+	/** Inbox rows by id: they carry the category guess and the match. */
+	const [inbox, setInbox] = useState<Map<string, BankMovement>>(new Map());
 	const categories = useCategoryStore((s) => s.categories);
 
 	// Search hits the server a beat after typing stops.
@@ -81,14 +87,18 @@ export default function Movements({
 	const load = useCallback(async () => {
 		setLoading(true);
 		try {
-			setPage(
-				await Bank.monthMovements({
-					month: Month.id(month),
-					account: account ?? undefined,
-					q: q || undefined,
-				}),
-			);
+			const next = await Bank.monthMovements({
+				month: Month.id(month),
+				account: account ?? undefined,
+				q: q || undefined,
+			});
+			setPage(next);
 			setError(null);
+			// Only a help for the review sheet: without it, no suggestions.
+			if (next.movements.some((m) => m.status === "new"))
+				Bank.movements("new")
+					.then((rows) => setInbox(new Map(rows.map((r) => [r.id, r]))))
+					.catch(() => {});
 		} catch (err) {
 			setError(errorText(err));
 		} finally {
@@ -215,7 +225,15 @@ export default function Movements({
 											open={expanded === m.id}
 											onToggle={() => {
 												haptic(4);
-												setExpanded(expanded === m.id ? null : m.id);
+												if (m.status === "new")
+													setReviewing(
+														inbox.get(m.id) ?? {
+															...m,
+															suggestedCategory: null,
+															match: null,
+														},
+													);
+												else setExpanded(expanded === m.id ? null : m.id);
 											}}
 											onUnlink={() => void unlink(m)}
 										/>
@@ -241,6 +259,15 @@ export default function Movements({
 					className="pt-5"
 				/>
 			)}
+
+			<ReviewSheet
+				movement={reviewing}
+				onClose={() => setReviewing(null)}
+				onDone={() => {
+					void load();
+					onChanged?.();
+				}}
+			/>
 		</>
 	);
 }
@@ -330,9 +357,20 @@ function Row({
 					)}
 				</span>
 				<span className="min-w-0 flex-1">
-					<span className="block truncate text-[15px] font-semibold text-ink">
+					<span
+						className={cn(
+							"text-[15px] font-semibold text-ink",
+							// No payee: the title is the bank's text, which runs long.
+							m.counterparty?.trim() ? "block truncate" : "line-clamp-2",
+						)}
+					>
 						{payee(m)}
 					</span>
+					{memo(m) && (
+						<span className="mt-0.5 block truncate text-[13px] text-ink-2">
+							{memo(m)}
+						</span>
+					)}
 					<span className="mt-[3px] flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-ink-3">
 						<span className="shrink-0">
 							{BankName.short(m.aspspName)}

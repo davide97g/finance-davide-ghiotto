@@ -131,6 +131,11 @@ struct BankMovement: Codable, Identifiable, Hashable {
     var matchedBy: String? = nil
 
     var payee: String { (counterparty?.isEmpty == false ? counterparty : nil) ?? description }
+    /// The bank's text, when it says more than the title already does.
+    var memo: String? {
+        let text = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty || text.caseInsensitiveCompare(payee) == .orderedSame ? nil : text
+    }
     /// A link a person can undo (an import made the transaction, so it stays).
     var canUnlink: Bool { status == .imported && transactionId != nil && (matchedBy == "auto" || matchedBy == "manual") }
 
@@ -172,6 +177,11 @@ struct InboxMovement: Codable, Identifiable, Hashable {
     var matchedBy: String? = nil
 
     var payee: String { (counterparty?.isEmpty == false ? counterparty : nil) ?? description }
+    /// The bank's text, when it says more than the title already does.
+    var memo: String? {
+        let text = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty || text.caseInsensitiveCompare(payee) == .orderedSame ? nil : text
+    }
 }
 
 extension InboxMovement: BankAmounts {}
