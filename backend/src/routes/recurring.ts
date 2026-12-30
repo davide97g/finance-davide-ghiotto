@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { db } from "../db/client";
 import { recurring } from "../db/schema";
 import type { SessionUser } from "../lib/auth";
-import { newId } from "../lib/id";
+import { clientId, newId } from "../lib/id";
 import { publish } from "../lib/realtime";
 import { runRecurring } from "../lib/recurring";
 import { toRecurring } from "../lib/serialize";
@@ -11,6 +11,8 @@ import { toRecurring } from "../lib/serialize";
 export const recurringRoutes = new Hono();
 
 interface RecurringBody {
+	/** Create only: see `clientId`. */
+	id?: string;
 	description: string;
 	amount: number;
 	category: string;
@@ -56,9 +58,19 @@ recurringRoutes.post("/", async (c) => {
 		.insert(recurring)
 		.values({
 			paidBy: (c.var as { user?: SessionUser }).user?.uid ?? null,
-			...toRow(body, newId()),
+			...toRow(body, clientId(body.id) ?? newId()),
 		})
+		.onConflictDoNothing({ target: recurring.id })
 		.returning();
+	if (!row) {
+		const [stored] = await db
+			.select()
+			.from(recurring)
+			.where(eq(recurring.id, body.id as string));
+		return stored
+			? c.json(toRecurring(stored))
+			: c.json({ error: "not found" }, 404);
+	}
 	publish("recurring", "create");
 	return c.json(toRecurring(row), 201);
 });

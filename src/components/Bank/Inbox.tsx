@@ -12,7 +12,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { Bank, type BankMovement } from "../../api/bank";
 import { onCollectionChange } from "../../api/realtime";
-import { useCategoriesFor } from "../../app/Composer";
+import { Toggle, useCategoriesFor } from "../../app/Composer";
 import {
 	adoptTransaction,
 	BankName,
@@ -379,6 +379,7 @@ function ReviewForm({
 	const [category, setCategory] = useState<string | null>(m.suggestedCategory);
 	const [note, setNote] = useState(payee(m));
 	const [tag, setTag] = useState<string | null>(null);
+	const [always, setAlways] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const categories = useCategoriesFor(m.type);
 	const tags = useTagStore((s) => s.tags);
@@ -393,11 +394,35 @@ function ReviewForm({
 			await action();
 			haptic(12);
 			toast.success(done);
+			if (done === "Dismissed") await remember("dismiss");
+			if (done === "Imported") await remember("import");
 			onDone(m.id);
 			onClose();
 		} catch (error) {
 			toast.error(errorText(error));
 			setSaving(false);
+		}
+	};
+
+	/** Remembers the choice for this payee; the movement itself is done already. */
+	const remember = async (action: "import" | "dismiss") => {
+		const pattern = m.counterparty?.trim();
+		if (!always || !pattern) return;
+		try {
+			const { applied } = await Bank.saveRule({
+				pattern,
+				type: m.type,
+				action,
+				category: action === "import" ? category : null,
+				tag: action === "import" ? tag : null,
+			});
+			toast.success(
+				applied
+					? `Rule saved, ${applied} more handled`
+					: "Rule saved for the next ones",
+			);
+		} catch (error) {
+			toast.error(`Rule not saved: ${errorText(error)}`);
 		}
 	};
 
@@ -413,6 +438,7 @@ function ReviewForm({
 			);
 		}, "Imported");
 	};
+	const canRemember = !dismissed && !!m.counterparty?.trim();
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col text-left">
@@ -555,6 +581,18 @@ function ReviewForm({
 				)}
 			</div>
 			<div className="shrink-0 px-5 pb-[max(12px,env(safe-area-inset-bottom))] pt-2">
+				{canRemember && (
+					<div className="flex items-center justify-between gap-3 pb-3">
+						<span className="min-w-0 truncate text-[15px] font-medium text-ink">
+							Always do this for “{m.counterparty?.trim()}”
+						</span>
+						<Toggle
+							on={always}
+							onChange={setAlways}
+							label="Always do this for this payee"
+						/>
+					</div>
+				)}
 				{dismissed ? (
 					<PrimaryButton
 						disabled={saving}

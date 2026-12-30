@@ -1,4 +1,5 @@
 import {
+	CalendarClock,
 	Camera,
 	ChevronRight,
 	CircleCheck,
@@ -38,9 +39,10 @@ import { RoundIcon } from "../../ui/kit";
 import { Sheet } from "../../ui/Sheet";
 import { UserAvatar } from "../../ui/UserAvatar";
 import { useBankStatus } from "../bank/store";
+import SubscriptionsView from "../planning/SubscriptionsView";
 import { CategoriesView, RecurringView, TagsView } from "./Manage";
 
-type Screen = "root" | "categories" | "tags" | "recurring";
+type Screen = "root" | "categories" | "tags" | "recurring" | "subscriptions";
 
 /**
  * Profile (`ProfileView.swift`): who's signed in, sync state, shortcuts to
@@ -80,6 +82,10 @@ export default function ProfileSheet() {
 					<CategoriesView onBack={() => setScreen("root")} />
 				) : screen === "tags" ? (
 					<TagsView onBack={() => setScreen("root")} />
+				) : screen === "subscriptions" ? (
+					<div className="px-5 pt-2">
+						<SubscriptionsView onBack={() => setScreen("root")} />
+					</div>
 				) : (
 					<RecurringView onBack={() => setScreen("root")} />
 				)}
@@ -106,7 +112,7 @@ function Root({ onOpen }: { onOpen: (screen: Screen) => void }) {
 			toast.info("Offline. Connect to sync.");
 			return;
 		}
-		// No local cache to replay on the web: a fresh load re-reads everything.
+		// A fresh load sends what waits in the outbox and re-reads everything.
 		window.location.reload();
 	};
 
@@ -202,6 +208,12 @@ function Root({ onOpen }: { onOpen: (screen: Screen) => void }) {
 					icon={Repeat}
 					title="Recurring"
 					onClick={() => onOpen("recurring")}
+				/>
+				<Divider />
+				<NavRow
+					icon={CalendarClock}
+					title="Subscriptions"
+					onClick={() => onOpen("subscriptions")}
 				/>
 				<Divider />
 				<Row icon={Info} minHeight={52}>

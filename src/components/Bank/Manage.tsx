@@ -19,6 +19,7 @@ import { Money } from "../../ui/format";
 import { RoundIcon } from "../../ui/kit";
 import { Sheet } from "../../ui/Sheet";
 import { dayMedium, plainAmount } from "./format";
+import { OwnersCard, RulesCard } from "./Rules";
 
 const COUNTRIES = ["IT", "DE", "LT", "FR", "ES", "NL", "IE", "AT", "BE"];
 /** Warn this many days before a consent lapses. */
@@ -63,6 +64,8 @@ export function ManageSheet({
 			</div>
 			<div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pb-[max(24px,env(safe-area-inset-bottom))] text-left">
 				{status && <Banks status={status} onChanged={onChanged} />}
+				{status && <OwnersCard status={status} onChanged={onChanged} />}
+				{status && <RulesCard />}
 				<ConnectBank />
 			</div>
 		</Sheet>

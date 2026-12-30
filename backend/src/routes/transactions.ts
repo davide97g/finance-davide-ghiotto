@@ -4,7 +4,7 @@ import { db } from "../db/client";
 import { transactions } from "../db/schema";
 import type { SessionUser } from "../lib/auth";
 import { matchAfterWrite } from "../lib/bank-match";
-import { newId } from "../lib/id";
+import { clientId, newId } from "../lib/id";
 import { afterTransactionCreated } from "../lib/notify";
 import { publish } from "../lib/realtime";
 import { toTransaction } from "../lib/serialize";
@@ -12,6 +12,8 @@ import { toTransaction } from "../lib/serialize";
 export const transactionRoutes = new Hono();
 
 interface TransactionBody {
+	/** Create only: see `clientId`. */
+	id?: string;
 	date: string;
 	month: string;
 	year: string;
@@ -78,8 +80,22 @@ transactionRoutes.post("/", async (c) => {
 	const body = await c.req.json<TransactionBody>();
 	const [row] = await db
 		.insert(transactions)
-		.values({ paidBy: personOf(c), ...toRow(body, newId()) })
+		.values({
+			paidBy: personOf(c),
+			...toRow(body, clientId(body.id) ?? newId()),
+		})
+		.onConflictDoNothing({ target: transactions.id })
 		.returning();
+	if (!row) {
+		// Replayed: the first attempt got through. Answer as it did, once more.
+		const [stored] = await db
+			.select()
+			.from(transactions)
+			.where(eq(transactions.id, body.id as string));
+		return stored
+			? c.json(toTransaction(stored))
+			: c.json({ error: "not found" }, 404);
+	}
 	publish("transactions", "create");
 	matchAfterWrite([row.date]);
 	// Push alerts (budget crossed, large expense); never delays or fails the write.

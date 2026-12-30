@@ -17,6 +17,8 @@ export interface BankAccount {
 	iban: string | null;
 	currency: string | null;
 	enabled: boolean;
+	/** Whose account it is; null = shared. */
+	ownerId?: string | null;
 	balance: number | null;
 	/** `balance` in euros (ECB rate); null while no rate is known. */
 	balanceEur?: number | null;
@@ -57,10 +59,27 @@ export interface BankMovement {
 	description: string;
 	status: "new" | "imported" | "dismissed";
 	transactionId: string | null;
-	/** `auto`, `manual`, `import`, or `unlinked` after an undo. */
-	matchedBy?: "auto" | "manual" | "import" | "unlinked" | null;
+	/** Who handled it; `unlinked` after an undo. */
+	matchedBy?:
+		| "auto"
+		| "manual"
+		| "import"
+		| "rule"
+		| "transfer"
+		| "unlinked"
+		| null;
 	suggestedCategory: string | null;
 	match: Transaction | null;
+}
+
+/** Movements whose payee or text contains `pattern` are handled on their own. */
+export interface BankRule {
+	id: string;
+	pattern: string;
+	type: "expense" | "earning";
+	action: "import" | "dismiss";
+	category: string | null;
+	tag: string | null;
 }
 
 export interface MovementsPage {
@@ -91,6 +110,16 @@ export const Bank = {
 		api.patch<{ ok: true }>(`/bank/accounts/${encodeURIComponent(id)}`, {
 			enabled,
 		}),
+	setAccountOwner: (id: string, ownerId: string | null) =>
+		api.patch<{ ok: true }>(`/bank/accounts/${encodeURIComponent(id)}`, {
+			ownerId,
+		}),
+	rules: () => api.get<BankRule[]>("/bank/rules"),
+	/** Also applies it to what waits in the inbox: `applied` movements. */
+	saveRule: (rule: Omit<BankRule, "id">) =>
+		api.post<BankRule & { applied: number }>("/bank/rules", rule),
+	deleteRule: (id: string) =>
+		api.delete<{ ok: true }>(`/bank/rules/${encodeURIComponent(id)}`),
 	sync: () => api.post<{ accounts: number; added: number }>("/bank/sync"),
 	/** Every movement of a month (`YYYY-MM`), whatever its inbox status. */
 	monthMovements: (filters: { month: string; account?: string; q?: string }) =>

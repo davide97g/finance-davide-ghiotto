@@ -8,23 +8,29 @@ import {
 	Loader2,
 	Pencil,
 	Repeat,
+	Split,
 	Trash2,
+	UserRound,
 	X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { makeId } from "../lib/outbox";
+import { splitParts, splitValid } from "../lib/split";
 import { cn } from "../lib/utils";
 import type { Category } from "../models/category";
 import { useCategoryStore } from "../stores/category";
 import { useCategoryUsageStore } from "../stores/categoryUsage";
+import { useHousehold } from "../stores/household";
 import {
 	deleteTransaction,
-	saveTransaction,
+	saveTransactions,
 	suggestions,
 	useLedger,
 } from "../stores/ledger";
 import { useTagStore } from "../stores/tag";
 import { haptic, toast } from "../stores/toast";
 import { type ComposerState, ui, useUi } from "../stores/ui";
+import { useUserStore } from "../stores/user";
 import { categoryTitle, Dates, Money } from "../ui/format";
 import {
 	AmountView,
@@ -111,6 +117,16 @@ function ComposerBody({ composer }: { composer: ComposerState }) {
 	);
 	const [tagId, setTagId] = useState<string | null>(editing?.tag ?? null);
 	const [repeatMonthly, setRepeatMonthly] = useState(false);
+	const members = useHousehold((s) => s.members);
+	const me = useUserStore((s) => s.user?.uid);
+	/** Empty = shared. */
+	const [paidBy, setPaidBy] = useState(
+		editing ? (editing.paidBy ?? "") : (me ?? ""),
+	);
+	/** Split mode: the other categories with their typed amounts. */
+	const [others, setOthers] = useState<
+		{ category: string; text: string }[] | null
+	>(null);
 	const [saving, setSaving] = useState(false);
 	const [noteFocused, setNoteFocused] = useState(false);
 
@@ -121,8 +137,36 @@ function ComposerBody({ composer }: { composer: ComposerState }) {
 	// Re-render suggestions when the ledger changes.
 	useLedger((s) => s.byYear);
 
+	const parts =
+		others && categoryId
+			? splitParts(
+					amount,
+					others.map((o) => ({
+						category: o.category,
+						amount: Keypad.value(o.text),
+					})),
+					categoryId,
+				)
+			: null;
+	const valid =
+		!!categoryId && amount > 0 && (!others || (!!parts && splitValid(parts)));
+	const canSplit = type === "expense" && !editing?.splitId;
+
+	const pick = (id: string) => {
+		haptic(5);
+		if (!others || !categoryId) return setCategoryId(id);
+		if (id === categoryId) {
+			// The first part goes away: the next one takes its place.
+			setCategoryId(others[0]?.category ?? null);
+			setOthers(others.slice(1));
+		} else if (others.some((o) => o.category === id))
+			setOthers(others.filter((o) => o.category !== id));
+		else setOthers([...others, { category: id, text: "" }]);
+	};
+
 	const switchType = (next: "expense" | "earning") => {
 		if (next === type) return;
+		setOthers(null);
 		haptic(5);
 		setType(next);
 		if (
@@ -152,29 +196,36 @@ function ComposerBody({ composer }: { composer: ComposerState }) {
 	}, [step, amountText]);
 
 	const save = async () => {
-		if (!categoryId || amount <= 0 || saving) return;
+		if (!valid || !categoryId || saving) return;
 		setSaving(true);
 		const isEditing = !!editing;
 		const done = isEditing ? "Saved" : `${typeLabel(type)} added`;
 		ui.closeComposer();
 		try {
-			const alert = await saveTransaction(
-				{
+			const splitId = parts ? makeId() : editing?.splitId;
+			const { alert, delivery } = await saveTransactions(
+				(parts ?? [{ category: categoryId, amount }]).map((part) => ({
 					date: Dates.iso(date),
 					month: "",
 					year: "",
-					amount,
+					amount: part.amount,
 					description: note.trim(),
-					category: categoryId,
+					category: part.category,
 					type,
 					tag: tagId ?? undefined,
 					recurringId: editing?.recurringId,
 					createdAt: editing?.createdAt ?? Date.now(),
-				},
+					// Unknown household (never loaded): let the server decide.
+					paidBy: members.length ? paidBy || null : editing?.paidBy,
+					splitId,
+				})),
 				editing,
-				repeatMonthly,
+				repeatMonthly && !parts,
 			);
-			if (alert) {
+			if (delivery === "waiting") {
+				haptic(10);
+				toast.info("Saved here. It syncs when you're back online.");
+			} else if (alert) {
 				haptic([10, 40, 10]);
 				alert.over ? toast.error(alert.message) : toast.info(alert.message);
 			} else {
@@ -182,7 +233,7 @@ function ComposerBody({ composer }: { composer: ComposerState }) {
 				toast.success(done);
 			}
 		} catch {
-			// saveTransaction already rolled back and told the user.
+			// saveTransactions already rolled back and told the user.
 		}
 	};
 
@@ -311,7 +362,28 @@ function ComposerBody({ composer }: { composer: ComposerState }) {
 				</button>
 
 				<div className="rounded-card bg-surface p-[18px]">
-					<p className="mb-3.5 text-[15px] font-semibold">Category</p>
+					<div className="mb-3.5 flex items-center justify-between">
+						<p className="text-[15px] font-semibold">
+							{others ? "Categories" : "Category"}
+						</p>
+						{canSplit && (
+							<button
+								type="button"
+								aria-pressed={!!others}
+								onClick={() => {
+									haptic(5);
+									setOthers(others ? null : []);
+								}}
+								className={cn(
+									"pressable flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold",
+									others ? "bg-lime text-on-lime" : "bg-well text-ink",
+								)}
+							>
+								<Split className="h-3.5 w-3.5" strokeWidth={2.6} />
+								Split
+							</button>
+						)}
+					</div>
 					{categories.length === 0 && (
 						<p className="text-[14px] text-ink-2">
 							No {typeLabel(type).toLowerCase()} categories yet. Add them from
@@ -323,15 +395,72 @@ function ComposerBody({ composer }: { composer: ComposerState }) {
 							<CategoryOption
 								key={c.id}
 								category={c}
-								selected={categoryId === c.id}
-								onSelect={() => {
-									haptic(5);
-									setCategoryId(c.id);
-								}}
+								selected={
+									categoryId === c.id ||
+									!!others?.some((o) => o.category === c.id)
+								}
+								onSelect={() => pick(c.id)}
 							/>
 						))}
 					</div>
 				</div>
+
+				{others && (
+					<div className="rounded-card bg-surface p-[18px]">
+						{!parts || parts.length < 2 ? (
+							<p className="text-[14px] text-ink-2">
+								Choose two or more categories, then type how much went to each.
+							</p>
+						) : (
+							parts.map((part, i) => (
+								<div
+									key={part.category}
+									className="flex items-center gap-3 py-1.5"
+								>
+									<CategoryAvatar
+										category={allCategories.find((c) => c.id === part.category)}
+										size={34}
+									/>
+									<span className="min-w-0 flex-1 truncate text-[15px] font-medium">
+										{categoryTitle(
+											allCategories.find((c) => c.id === part.category),
+										)}
+									</span>
+									{i === 0 ? (
+										<span
+											className={cn(
+												"num text-[16px] font-semibold",
+												part.amount <= 0 && "text-expense",
+											)}
+											title="What the others leave"
+										>
+											{Money.format(part.amount)}
+										</span>
+									) : (
+										<span className="flex h-10 items-center gap-1 rounded-full bg-well px-3.5">
+											<span className="text-ink-3">€</span>
+											<input
+												inputMode="decimal"
+												aria-label={`Amount for ${categoryTitle(allCategories.find((c) => c.id === part.category))}`}
+												placeholder="0"
+												value={others[i - 1].text}
+												onChange={(e) => {
+													const text = typedAmount(e.target.value);
+													setOthers(
+														others.map((o, n) =>
+															n === i - 1 ? { ...o, text } : o,
+														),
+													);
+												}}
+												className="num w-20 bg-transparent text-right text-[16px] font-semibold text-ink outline-none placeholder:text-ink-3"
+											/>
+										</span>
+									)}
+								</div>
+							))
+						)}
+					</div>
+				)}
 
 				<div className="rounded-card bg-surface py-1 text-[16px] font-medium">
 					<Row icon={AlignLeft}>
@@ -418,7 +547,27 @@ function ComposerBody({ composer }: { composer: ComposerState }) {
 							))}
 						</select>
 					</Row>
-					{!editing?.recurringId && !editing && (
+					{members.length > 1 && (
+						<>
+							<Divider />
+							<Row icon={UserRound}>
+								<div className="flex w-full items-center gap-2">
+									<span className="flex-1 truncate text-ink">
+										{type === "expense" ? "Paid by" : "Received by"}
+									</span>
+									{[...members, { uid: "", name: "Shared" }].map((m) => (
+										<QuickDate
+											key={m.uid}
+											label={m.name}
+											selected={paidBy === m.uid}
+											onClick={() => setPaidBy(m.uid)}
+										/>
+									))}
+								</div>
+							</Row>
+						</>
+					)}
+					{!editing && !others && (
 						<>
 							<Divider />
 							<Row icon={Repeat}>
@@ -457,10 +606,7 @@ function ComposerBody({ composer }: { composer: ComposerState }) {
 			</div>
 
 			<div className="bg-canvas px-5 pb-[max(12px,env(safe-area-inset-bottom))] pt-2.5">
-				<PrimaryButton
-					disabled={!categoryId || amount <= 0 || saving}
-					onClick={save}
-				>
+				<PrimaryButton disabled={!valid || saving} onClick={save}>
 					{saving ? (
 						<Loader2 className="h-5 w-5 animate-spin" />
 					) : editing ? (
@@ -473,6 +619,17 @@ function ComposerBody({ composer }: { composer: ComposerState }) {
 		</div>
 	);
 }
+
+/** What the keypad allows, for a plain text field. */
+const typedAmount = (raw: string) => {
+	const [whole, ...rest] = raw
+		.replace(/\./g, ",")
+		.replace(/[^\d,]/g, "")
+		.split(",");
+	return rest.length
+		? `${whole.slice(0, 7)},${rest.join("").slice(0, 2)}`
+		: whole.slice(0, 7);
+};
 
 const sameDay = (a: Date, b: Date) => Dates.iso(a) === Dates.iso(b);
 

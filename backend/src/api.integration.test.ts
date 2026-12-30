@@ -131,6 +131,17 @@ describe.skipIf(!url)("api", () => {
 		expect(cleared.body.paidBy).toBeUndefined();
 	});
 
+	test("a replayed create does not add a second expense", async () => {
+		const id = "abcdefghij0123456789";
+		const first = await call("POST", "/transactions", tx({ id, amount: 12 }));
+		expect(first).toMatchObject({ status: 201, body: { id } });
+		const again = await call("POST", "/transactions", tx({ id, amount: 12 }));
+		expect(again).toMatchObject({ status: 200, body: { id, amount: 12 } });
+		const [{ count }] =
+			await sql`select count(*)::int as count from transactions where id = ${id}`;
+		expect(count).toBe(1);
+	});
+
 	test("a split payment matches its bank movement by the sum", async () => {
 		await call("POST", "/transactions", tx({ amount: 51.1, splitId: "s1" }));
 		await call(

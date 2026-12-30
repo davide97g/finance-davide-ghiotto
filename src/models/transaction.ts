@@ -11,6 +11,10 @@ export interface ITransaction {
 	tag?: string;
 	/** Set when the row was generated from a recurring template. */
 	recurringId?: string;
+	/** Uid of who paid; empty = shared, or logged before payers existed. */
+	paidBy?: string | null;
+	/** Rows of one payment split over several categories share it. */
+	splitId?: string;
 }
 
 export interface Transaction extends ITransaction {

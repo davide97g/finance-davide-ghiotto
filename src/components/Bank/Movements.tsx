@@ -7,6 +7,7 @@ import {
 	Loader2,
 	RotateCcw,
 	Sparkles,
+	Wand2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bank, type BankMovement, type MovementsPage } from "../../api/bank";
@@ -446,9 +447,11 @@ function MatchLine({
 			? [Sparkles, "Matched automatically"]
 			: m.matchedBy === "manual"
 				? [Link2, "Linked by you"]
-				: [Download, "Imported"];
+				: m.matchedBy === "rule"
+					? [Wand2, "By rule"]
+					: [Download, "Imported"];
 	const canUnlink =
-		!!m.transactionId && (m.matchedBy === "auto" || m.matchedBy === "manual");
+		!!m.transactionId && ["auto", "manual", "rule"].includes(m.matchedBy ?? "");
 	return (
 		<div className="flex items-center gap-2.5 pt-1">
 			<span className="flex min-w-0 flex-1 items-center gap-1.5 font-semibold text-ink-2">
@@ -509,7 +512,16 @@ function StatusBadge({
 				)}
 			</span>
 		);
-	if (movement.status === "dismissed") return <span>dismissed</span>;
+	if (movement.status === "dismissed")
+		return (
+			<span>
+				{movement.matchedBy === "transfer"
+					? "Transfer"
+					: movement.matchedBy === "rule"
+						? "Dismissed by rule"
+						: "dismissed"}
+			</span>
+		);
 	return (
 		<span className="shrink-0 rounded-full bg-warn-soft px-[7px] py-0.5 text-[11px] font-bold text-warn">
 			to review

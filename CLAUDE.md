@@ -9,9 +9,11 @@ bun run dev       # Dev server on port 8080 (proxies /api to localhost:3000)
 bun run build     # TypeScript + Vite build → dist/
 bun run compile   # TypeScript type-checking only
 bun run pwa       # Build + preview PWA
+bun test ./src    # Web tests (plain `src` also matches backend/src)
 
 cd backend
 bun run dev           # API with watch mode on port 3000
+bun test              # Unit tests; TEST_DATABASE_URL=<throwaway DB> adds the API ones
 bun run db:generate   # New migration from the drizzle schema
 bun run db:migrate    # Apply migrations
 bun run import        # Load a Firestore dump into Postgres
@@ -82,7 +84,11 @@ REST + SSE → Zustand stores → React components. The `DataBaseClient` in `src
 - **CSV export** (`ios/Finance/Core/CSV.swift`, `src/services/export.ts`): RFC 4180, UTF-8 BOM, dot decimals, formula-injection guard; from Activity and Stats › Year. The iOS app also runs on iPad (sidebar layout when the width is regular; iPhone layout unchanged)
 - **Admin system**: `is_admin` column on the user row, surfaced as `AppUser.isAdmin`
 - **Recurring transactions** are generated server-side (`backend/src/lib/recurring.ts`): hourly scheduler plus `POST /api/recurring/sync`, each template row locked so a month is created once. "Today" uses `RECURRING_TZ` (default Europe/Rome); `RECURRING_SCHEDULER=off` disables the timer
-- **Online-only for now**: writes go straight to the API and `trackWrite` (`src/stores/sync.ts`) counts them while in flight. The Firestore offline cache has no replacement yet — see MIGRATION.md, phase 2. The service worker still serves the SPA shell for any navigation
+- **Web offline** (`src/stores/{outbox,cache}.ts`, `src/lib/outbox.ts`): transaction writes paint at once and queue per user in localStorage; replayed in order on start, on `online`, when the event stream reconnects, and every 30 s. Creates carry a client-made id the server keeps (`clientId` in `backend/src/lib/id.ts`), so a replay never duplicates. The user, this and last year, categories, tags and budgets are cached, so the app opens offline. Everything else goes straight to the API (`trackWrite`)
+- **Forecast and subscriptions** (`backend/src/lib/{cadence,forecast,recurring-events}.ts`, `routes/forecast.ts`, web `src/features/planning/*`, iOS `ForecastView`, `SubscriptionsView`): "safe to spend" = total budget (else income, booked + expected) − spent − bills still to come, from templates and charges recognised by cadence
+- **Payer and splits** (`lib/settle.ts`, `routes/household.ts`): `paidBy` = uid; null means shared or not set. Absent on create = the signed-in person, absent on update = unchanged. Household = `is_admin` users. Settle-up is opt-in and even, and leaves budget-excluded categories out. A split payment is several transactions with one `splitId`; the bank matcher sums them
+- **Bank rules and transfers** (`lib/bank-auto.ts`, `lib/bank-automate.ts`, `routes/bank-rules.ts`): after auto-match, transfers between own accounts are dismissed (IBAN or owner-name evidence, one candidate each side, ±3 days), then rules import or dismiss (longest pattern wins, skipped when a similar typed transaction exists). `matched_by` = `transfer`/`rule`; what a person restores is `unlinked` and never touched again. `bank_accounts.owner_id` sets the payer of imports
+- **Savings pots**: `settings/goals` `{ goals: [{ id, label, amount, saved, date? }] }`, separate from the net worth goal in `settings/goal`
 
 ### Styling
 
@@ -96,6 +102,6 @@ REST + SSE → Zustand stores → React components. The `DataBaseClient` in `src
 
 - **Production is the homelab mini PC** (`debian`, 192.168.15.131), serving `finance.davideghiotto.it` through a Cloudflare tunnel and Traefik. Dokploy project `finance`, compose service `finance`, file `docker-compose.dokploy.yml`: `postgres`, `api` (Bun), `web` (nginx serving `dist/` and proxying `/api`), plus a nightly `pg_dump` sidecar. The API applies migrations on boot.
 - **Pushing `main` deploys to production.** The `finance-autodeploy-autodeploy-1` container on the homelab polls GitHub `main` every 60 s and queues the Dokploy deploy (Dokploy is LAN-only, `dokploy.homelab.davideghiotto.it`, so GitHub cannot call its webhook). Manual redeploy: Dokploy UI, or `POST /api/compose.deploy` with an API key.
-- GitHub Actions (`.github/workflows/ci.yml`) only lints, builds and type-checks. It does not deploy, and the autodeploy does not come from it.
+- GitHub Actions (`.github/workflows/ci.yml`) lints, type-checks, builds and tests (backend with a Postgres service). `ops/autodeploy.sh` deploys a commit only when its CI run succeeded; see `ops/README.md` for installing it on the homelab.
 - Firebase is retired. `firebase.json`, `.firebaserc` and the `firestore.*` files are kept as an inert rollback path — nothing reads them.
 - Migration runbook, backup and cutover: **MIGRATION.md**.

@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { DataBaseClient, type Unsubscribe } from "../api/db";
 import { api } from "../api/http";
-import { onCollectionChange } from "../api/realtime";
+import { onCollectionChange, rereadAll } from "../api/realtime";
+import { makeId, type OutboxOp, overlay } from "../lib/outbox";
 import type { Category } from "../models/category";
 import type { ITransaction, Transaction } from "../models/transaction";
 import {
@@ -13,18 +14,30 @@ import {
 	type MonthKey,
 	newestFirst,
 } from "../ui/format";
+import { type Cached, cacheData, cachedData } from "./cache";
 import { useCategoryStore } from "./category";
 import { useCategoryUsageStore } from "./categoryUsage";
+import { loadHousehold } from "./household";
+import {
+	type Delivery,
+	deliver,
+	readOutbox,
+	setOnRefused,
+	startOutbox,
+	stash,
+} from "./outbox";
 import { useTagStore } from "./tag";
 import { toast } from "./toast";
+import { useUserStore } from "./user";
 
 /**
  * The ledger behind the redesigned screens, mirroring the iOS `AppStore`:
  * transactions by year (live over SSE), budgets in `settings/budgets`,
  * deletes that wait out an undo window, and description suggestions.
  *
- * Writes still go straight to the API (the web has no offline outbox yet);
- * the row is painted first and replaced by the stored one.
+ * Offline first: the last state read is cached on the device, and every
+ * transaction write is painted at once and goes through the outbox
+ * (`stores/outbox.ts`), whose unsent writes are laid over each re-read.
  */
 
 export const TOTAL_KEY = "total";
@@ -86,7 +99,10 @@ export function ensureYear(year: number) {
 		DataBaseClient.Transaction.getRT(
 			(rows) => {
 				set((s) => ({
-					byYear: { ...s.byYear, [year]: [...rows].sort(newestFirst) },
+					byYear: {
+						...s.byYear,
+						[year]: overlay([...rows], readOutbox(), year).sort(newestFirst),
+					},
 					loadedYears: { ...s.loadedYears, [year]: true },
 				}));
 			},
@@ -100,6 +116,59 @@ export function ensureMonth(month: MonthKey) {
 	ensureYear(month.year);
 	ensureYear(Month.previous(month).year);
 }
+
+/** Paints the cached state while the first reads are on their way. */
+function restore() {
+	const uid = useUserStore.getState().user?.uid;
+	const cached = uid ? cachedData(uid) : null;
+	if (!cached) return;
+	const ops = readOutbox();
+	if (!useCategoryStore.getState().categories.length)
+		useCategoryStore.setState({ categories: cached.categories });
+	if (!useTagStore.getState().tags.length)
+		useTagStore.setState({ tags: cached.tags });
+	if (!Object.keys(useCategoryUsageStore.getState().counts).length)
+		useCategoryUsageStore.setState({ counts: cached.usage });
+	set((s) => {
+		const byYear = { ...s.byYear };
+		const loadedYears = { ...s.loadedYears };
+		for (const [key, rows] of Object.entries(cached.byYear)) {
+			const year = Number(key);
+			if (byYear[year]) continue;
+			byYear[year] = overlay(rows, ops, year).sort(newestFirst);
+			loadedYears[year] = true;
+		}
+		return {
+			byYear,
+			loadedYears,
+			budgets: s.metaLoaded ? s.budgets : { limits: cached.limits },
+		};
+	});
+}
+
+let caching: ReturnType<typeof setTimeout> | undefined;
+/** Keeps the server's rows only: unsent ones already live in the outbox. */
+function cacheSoon() {
+	clearTimeout(caching);
+	caching = setTimeout(() => {
+		const uid = useUserStore.getState().user?.uid;
+		const state = get();
+		if (!uid || !state.metaLoaded) return;
+		const byYear: Cached["byYear"] = {};
+		// The current and previous year: enough for every month comparison.
+		for (const year of [Month.current().year, Month.current().year - 1])
+			if (state.byYear[year])
+				byYear[year] = state.byYear[year].filter((t) => !t.pending);
+		cacheData(uid, {
+			byYear,
+			categories: useCategoryStore.getState().categories,
+			tags: useTagStore.getState().tags,
+			usage: useCategoryUsageStore.getState().counts,
+			limits: state.budgets.limits,
+		});
+	}, 800);
+}
+useLedger.subscribe(cacheSoon);
 
 async function readMeta() {
 	const [categories, tags, usage, budgets] = await Promise.all([
@@ -123,10 +192,16 @@ async function readMeta() {
 export function startLedger() {
 	if (metaSubscriptions.length) return;
 	const reread = () => void readMeta().catch(console.error);
+	restore();
+	startOutbox();
+	setOnRefused(rereadAll);
+	void loadHousehold();
 	metaSubscriptions = [
 		onCollectionChange("categories", reread),
 		onCollectionChange("tags", reread),
 		onCollectionChange("settings", reread),
+		onCollectionChange("household", () => void loadHousehold()),
+		onCollectionChange("transactions", () => void loadHousehold()),
 	];
 	reread();
 }
@@ -291,54 +366,73 @@ function crossed(
 const toPeriod = (date: string) => date.slice(0, 7);
 
 /**
- * Creates or updates a transaction. Paints at once, then swaps in the stored
- * row; returns the budget alert this save triggered, if any.
+ * Creates or updates a transaction, or several at once when one payment is
+ * split over categories (the first part keeps the edited row). Paints at
+ * once and queues the writes; `delivery` tells whether they got through.
  */
-export async function saveTransaction(
-	payload: ITransaction,
+export async function saveTransactions(
+	payloads: ITransaction[],
 	editing?: Transaction | null,
 	repeatMonthly = false,
-): Promise<BudgetAlert | null> {
-	const month = Month.of(Dates.parse(payload.date));
-	const row: ITransaction = {
-		...payload,
-		month: MONTHS[month.month - 1],
-		year: String(month.year),
-	};
+): Promise<{ alert: BudgetAlert | null; delivery: Delivery }> {
+	const month = Month.of(Dates.parse(payloads[0].date));
+	const rows = payloads.map((payload, i) => ({
+		id: (i === 0 && editing?.id) || makeId(),
+		payload: {
+			...payload,
+			month: MONTHS[month.month - 1],
+			year: String(month.year),
+		},
+	}));
 	const before = budgetUsage(get(), month);
-	const tempId = editing?.id ?? `local-${crypto.randomUUID()}`;
-	upsert({ ...row, id: tempId, pending: true });
+	for (const { id, payload } of rows) upsert({ ...payload, id, pending: true });
 	const after = budgetUsage(get(), month);
 
-	try {
-		if (editing) {
-			await DataBaseClient.Transaction.update({ ...row, id: editing.id });
-			upsert({ ...row, id: editing.id });
-		} else {
-			const saved = await DataBaseClient.Transaction.create(row);
-			upsert(saved, tempId);
-			bumpUsage(row.category);
-		}
-		if (repeatMonthly && !editing) {
-			await DataBaseClient.Recurring.create({
+	const ops: OutboxOp[] = rows.map(({ id, payload }, i) => ({
+		opId: makeId(),
+		kind: i === 0 && editing ? "update" : "create",
+		id,
+		payload,
+	}));
+	const [{ payload: first }] = rows;
+	if (repeatMonthly && !editing)
+		ops.push({
+			opId: makeId(),
+			kind: "recurring",
+			id: makeId(),
+			payload: {
 				createdAt: Date.now(),
-				description: row.description,
-				amount: row.amount,
-				category: row.category,
-				type: row.type,
-				tag: row.tag,
-				dayOfMonth: Dates_day(row.date),
+				description: first.description,
+				amount: first.amount,
+				category: first.category,
+				type: first.type,
+				tag: first.tag,
+				paidBy: first.paidBy,
+				dayOfMonth: Dates_day(first.date),
 				active: true,
-				lastPeriod: toPeriod(row.date),
-			});
-		}
-	} catch (error) {
-		if (editing) upsert(editing, tempId);
-		else removeRow(tempId);
-		toast.error("Couldn't save. Check the connection and try again.");
-		throw error;
+				lastPeriod: toPeriod(first.date),
+			},
+		});
+
+	const delivery = await deliver(ops);
+	if (delivery === "refused") {
+		// Undo what was painted; the re-read that follows shows the server's rows.
+		for (const { id } of rows) removeRow(id);
+		if (editing) upsert(editing);
+		toast.error("The server didn't accept that. Nothing was saved.");
+		throw new Error("refused");
 	}
-	return row.type === "expense" ? crossed(before, after, row.category) : null;
+	if (delivery === "sent") {
+		for (const { id, payload } of rows) upsert({ ...payload, id });
+		if (!editing) bumpUsage(first.category);
+	}
+	const alert =
+		first.type === "expense"
+			? (rows
+					.map(({ payload }) => crossed(before, after, payload.category))
+					.find((a) => a) ?? null)
+			: null;
+	return { alert, delivery };
 }
 
 const Dates_day = (iso: string) => Number(iso.slice(8, 10)) || 1;
@@ -366,17 +460,16 @@ export function deleteTransaction(t: Transaction) {
 		"transaction";
 	const timer = setTimeout(async () => {
 		timers.delete(t.id);
-		try {
-			await DataBaseClient.Transaction.delete(t.id);
-			removeRow(t.id);
-		} catch {
+		const delivery = await deliver([
+			{ opId: makeId(), kind: "delete", id: t.id },
+		]);
+		if (delivery === "refused")
 			toast.error("Couldn't delete. It's back in the list.");
-		} finally {
-			set((s) => {
-				const { [t.id]: _, ...rest } = s.hidden;
-				return { hidden: rest };
-			});
-		}
+		else removeRow(t.id);
+		set((s) => {
+			const { [t.id]: _, ...rest } = s.hidden;
+			return { hidden: rest };
+		});
 	}, UNDO_MS);
 	timers.set(t.id, timer);
 	toast.show({
@@ -403,6 +496,8 @@ export function undoDelete(id: string) {
 window.addEventListener("pagehide", () => {
 	for (const [id, timer] of timers) {
 		clearTimeout(timer);
+		// Stored first: if the request is cut short, the next visit sends it.
+		stash({ opId: makeId(), kind: "delete", id });
 		void DataBaseClient.Transaction.delete(id).catch(() => {});
 	}
 	timers.clear();

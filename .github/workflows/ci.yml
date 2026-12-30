@@ -16,7 +16,7 @@ jobs:
       - name: Lint
         run: bun run lint
       - name: Test
-        run: bun test src
+        run: bun test ./src
       - name: Build
         run: bun run build
 
