@@ -49,13 +49,13 @@ const save = async (goals: Pot[]) => {
 	}
 };
 
-/** Whole months left, the current one included; at least one. */
+/** Over the months left, the current one included; none once the date is past. */
 const perMonth = (pot: Pot) => {
 	if (!pot.date) return null;
 	const end = Month.of(Dates.parse(pot.date));
 	const now = Month.current();
 	const months = (end.year - now.year) * 12 + end.month - now.month + 1;
-	return (pot.amount - pot.saved) / Math.max(months, 1);
+	return months > 0 ? (pot.amount - pot.saved) / months : null;
 };
 
 export function SetAsideCard({

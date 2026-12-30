@@ -45,6 +45,12 @@ describe("outbox", () => {
 		const first = op("create", "a");
 		expect(enqueue([first], del("a"), first.opId)).toEqual([first, del("a")]);
 	});
+	test("a create that may have arrived keeps its place", () => {
+		const first: OutboxOp = { ...op("create", "a"), tried: true };
+		const edited = enqueue([first], op("update", "a", 2));
+		expect(edited).toEqual([first, op("update", "a", 2)]);
+		expect(enqueue(edited, del("a"))).toEqual([first, del("a")]);
+	});
 	test("a re-read never undoes an unsent write", () => {
 		const rows = ["a", "b"].map((id) => ({ ...payload(1), id }) as Transaction);
 		const seen = overlay(

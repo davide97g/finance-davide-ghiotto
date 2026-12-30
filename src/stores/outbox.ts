@@ -77,6 +77,9 @@ const replay = async () => {
 	while (op) {
 		const current = op;
 		sending = current.opId;
+		change((ops) =>
+			ops.map((o) => (o.opId === current.opId ? { ...o, tried: true } : o)),
+		);
 		let done = true;
 		try {
 			await send(current);

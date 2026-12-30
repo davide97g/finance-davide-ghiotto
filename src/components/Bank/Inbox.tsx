@@ -417,9 +417,7 @@ function ReviewForm({
 				tag: action === "import" ? tag : null,
 			});
 			toast.success(
-				applied
-					? `Rule saved, ${applied} more handled`
-					: "Rule saved for the next ones",
+				applied ? `Rule saved, ${applied} more handled` : "Rule saved",
 			);
 		} catch (error) {
 			toast.error(`Rule not saved: ${errorText(error)}`);
@@ -438,7 +436,8 @@ function ReviewForm({
 			);
 		}, "Imported");
 	};
-	const canRemember = !dismissed && !!m.counterparty?.trim();
+	// The server refuses patterns under three characters: they match too much.
+	const canRemember = !dismissed && (m.counterparty?.trim().length ?? 0) >= 3;
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col text-left">

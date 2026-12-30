@@ -6,7 +6,12 @@ import type { ITransaction, Transaction } from "../models/transaction";
  * here and kept by the server, so sending an op twice changes nothing.
  * Storage and network live in `stores/outbox.ts`; this part is pure.
  */
-export type OutboxOp = { opId: string; attempts?: number } & (
+export type OutboxOp = {
+	opId: string;
+	attempts?: number;
+	/** Went out at least once: the server may have it, whatever we heard back. */
+	tried?: boolean;
+} & (
 	| { kind: "create" | "update"; id: string; payload: ITransaction }
 	| { kind: "delete"; id: string }
 	| { kind: "recurring"; id: string; payload: IRecurring }
@@ -25,7 +30,8 @@ export const makeId = (length = 20) =>
 /**
  * Adds an op, folding it into what already waits: an edit rewrites the queued
  * create or update, a delete cancels a create that never left. `sending` is
- * already on its way and is left alone.
+ * already on its way and is left alone, and so is a create that was tried: the
+ * server may hold it, and would answer a replay with the row it stored first.
  */
 export const enqueue = (
 	ops: OutboxOp[],
@@ -33,7 +39,10 @@ export const enqueue = (
 	sending: string | null = null,
 ): OutboxOp[] => {
 	const open = (o: OutboxOp) =>
-		o.kind !== "recurring" && o.id === op.id && o.opId !== sending;
+		o.kind !== "recurring" &&
+		o.id === op.id &&
+		o.opId !== sending &&
+		!(o.kind === "create" && o.tried);
 	if (op.kind === "update") {
 		const index = ops.findIndex(
 			(o) => open(o) && (o.kind === "create" || o.kind === "update"),
