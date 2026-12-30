@@ -95,7 +95,7 @@ REST + SSE → Zustand stores → React components. The `DataBaseClient` in `src
 ## Deployment
 
 - **Production is the homelab mini PC** (`debian`, 192.168.15.131), serving `finance.davideghiotto.it` through a Cloudflare tunnel and Traefik. Dokploy project `finance`, compose service `finance`, file `docker-compose.dokploy.yml`: `postgres`, `api` (Bun), `web` (nginx serving `dist/` and proxying `/api`), plus a nightly `pg_dump` sidecar. The API applies migrations on boot.
-- **Redeploys are manual.** Dokploy is only reachable on the LAN (`dokploy.homelab.davideghiotto.it`), so GitHub cannot call its webhook: deploy from the Dokploy UI, or `POST /api/compose.deploy` with an API key.
-- GitHub Actions (`.github/workflows/ci.yml`) only lints, builds and type-checks. Nothing deploys from CI.
+- **Pushing `main` deploys to production.** The `finance-autodeploy-autodeploy-1` container on the homelab polls GitHub `main` every 60 s and queues the Dokploy deploy (Dokploy is LAN-only, `dokploy.homelab.davideghiotto.it`, so GitHub cannot call its webhook). Manual redeploy: Dokploy UI, or `POST /api/compose.deploy` with an API key.
+- GitHub Actions (`.github/workflows/ci.yml`) only lints, builds and type-checks. It does not deploy, and the autodeploy does not come from it.
 - Firebase is retired. `firebase.json`, `.firebaserc` and the `firestore.*` files are kept as an inert rollback path — nothing reads them.
 - Migration runbook, backup and cutover: **MIGRATION.md**.
