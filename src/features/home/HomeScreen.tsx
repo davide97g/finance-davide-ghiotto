@@ -45,6 +45,7 @@ import { UserAvatar } from "../../ui/UserAvatar";
 import BankCard from "../bank/BankCard";
 import BudgetsCard from "../budgets/BudgetsCard";
 import NetWorthCard from "../networth/NetWorthSheet";
+import ForecastCard from "../planning/ForecastCard";
 import { WrappedHomeCard } from "../wrapped/entry";
 import { StackedBar, SyncBadge, TrendPill } from "./parts";
 
@@ -81,6 +82,7 @@ export default function HomeScreen() {
 				<Header />
 				<Hero summary={data.summary} previous={data.previous} month={month} />
 				<Flows income={data.summary.income} expenses={data.summary.expenses} />
+				{Month.isCurrent(month) && <ForecastCard />}
 				<WrappedHomeCard />
 				<BankCard />
 				<NetWorthCard />

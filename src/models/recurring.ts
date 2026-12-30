@@ -12,6 +12,8 @@ export interface IRecurring {
 	active: boolean;
 	/** Last generated period as `YYYY-MM`; generation resumes from the month after. */
 	lastPeriod: string;
+	/** Who pays it; copied onto every transaction it creates. */
+	paidBy?: string | null;
 }
 
 export interface Recurring extends IRecurring {

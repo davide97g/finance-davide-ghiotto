@@ -19,6 +19,7 @@ import {
 	isNull,
 	lte,
 	or,
+	sql,
 } from "drizzle-orm";
 import { Hono } from "hono";
 import { sign, verify } from "hono/jwt";
@@ -29,9 +30,11 @@ import {
 	bankTransactions,
 	categories,
 	transactions,
+	users,
 } from "../db/schema";
 import { daysBefore, monthName } from "../lib/bank-map";
 import { lockLinks } from "../lib/bank-match";
+import { collapseSplits } from "../lib/bank-pair";
 import { saveSession, syncBanks } from "../lib/bank-sync";
 import {
 	type Aspsp,
@@ -44,6 +47,7 @@ import { originalAmount } from "../lib/fx";
 import { newId } from "../lib/id";
 import { publish } from "../lib/realtime";
 import { toTransaction } from "../lib/serialize";
+import { bankRuleRoutes } from "./bank-rules";
 
 export const bankRoutes = new Hono();
 
@@ -106,6 +110,8 @@ bankRoutes.use("*", async (c, next) => {
 	await next();
 });
 
+bankRoutes.route("/rules", bankRuleRoutes);
+
 /** Linked consents and accounts, for the Bank page header. */
 bankRoutes.get("/status", async (c) => {
 	const [sessions, accounts, inbox] = await Promise.all([
@@ -134,6 +140,7 @@ bankRoutes.get("/status", async (c) => {
 			iban: a.iban,
 			currency: a.currency,
 			enabled: a.enabled,
+			ownerId: a.ownerId,
 			balance: a.balance === null ? null : Number(a.balance),
 			balanceEur:
 				a.balanceEur !== null
@@ -265,12 +272,27 @@ bankRoutes.delete("/sessions/:id", async (c) => {
 });
 
 bankRoutes.patch("/accounts/:id", async (c) => {
-	const body = await c.req.json<{ enabled?: boolean }>();
-	if (typeof body.enabled !== "boolean")
+	const body = await c.req.json<{
+		enabled?: boolean;
+		ownerId?: string | null;
+	}>();
+	if (body.enabled !== undefined && typeof body.enabled !== "boolean")
 		return c.json({ error: "enabled must be a boolean" }, 400);
+	if (body.enabled === undefined && body.ownerId === undefined)
+		return c.json({ error: "nothing to change" }, 400);
+	if (body.ownerId) {
+		const [owner] = await db
+			.select({ id: users.id })
+			.from(users)
+			.where(eq(users.id, body.ownerId));
+		if (!owner) return c.json({ error: "unknown owner" }, 400);
+	}
 	const [row] = await db
 		.update(bankAccounts)
-		.set({ enabled: body.enabled })
+		.set({
+			...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+			...(body.ownerId !== undefined ? { ownerId: body.ownerId || null } : {}),
+		})
 		.where(eq(bankAccounts.id, c.req.param("id")))
 		.returning();
 	if (!row) return c.json({ error: "not found" }, 404);
@@ -359,10 +381,14 @@ bankRoutes.get("/transactions", async (c) => {
 				.where(isNotNull(bankTransactions.transactionId)),
 		]);
 		const taken = new Set(linked.map((l) => l.id));
+		const payments = collapseSplits(
+			candidates,
+			new Set([...taken].filter((id) => id !== null)),
+		);
 		const day = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
 		for (const { tx } of rows) {
 			let best: (typeof candidates)[number] | undefined;
-			for (const candidate of candidates) {
+			for (const candidate of payments) {
 				if (taken.has(candidate.id)) continue;
 				const eur = eurOf(tx);
 				if (
@@ -516,6 +542,10 @@ bankRoutes.post("/transactions/:id/import", async (c) => {
 		if (!movement) return null;
 		const date = body.date ?? movement.date;
 		const eur = eurOf(movement);
+		const [account] = await tx
+			.select({ ownerId: bankAccounts.ownerId })
+			.from(bankAccounts)
+			.where(eq(bankAccounts.id, movement.accountId));
 		const [row] = await tx
 			.insert(transactions)
 			.values({
@@ -532,6 +562,7 @@ bankRoutes.post("/transactions/:id/import", async (c) => {
 				categoryId: body.category,
 				type: movement.type,
 				tagId: body.tag || null,
+				paidBy: account?.ownerId ?? null,
 				createdAt: Date.now(),
 			})
 			.returning();
@@ -641,7 +672,17 @@ bankRoutes.post("/transactions/status", async (c) => {
 		return c.json({ error: "status must be new or dismissed" }, 400);
 	const rows = await db
 		.update(bankTransactions)
-		.set({ status: body.status, transactionId: null })
+		.set({
+			status: body.status,
+			transactionId: null,
+			// Restored after a rule or the transfer finder dismissed it: they must
+			// not dismiss it again at the next sync.
+			...(body.status === "new"
+				? {
+						matchedBy: sql`case when ${bankTransactions.matchedBy} in ('rule', 'transfer') then 'unlinked' else ${bankTransactions.matchedBy} end`,
+					}
+				: {}),
+		})
 		.where(
 			and(
 				inArray(bankTransactions.id, body.ids),

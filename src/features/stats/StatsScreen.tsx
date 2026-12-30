@@ -47,6 +47,7 @@ import {
 } from "../../ui/kit";
 import MonthSwitcher from "../../ui/MonthSwitcher";
 import { YearExportButton } from "../export/ExportButton";
+import WhoPaid from "../planning/WhoPaid";
 import { WrappedRow } from "../wrapped/entry";
 import { useStats } from "./state";
 
@@ -210,6 +211,7 @@ function MonthContent({ month, kind }: { month: MonthKey; kind: Kind }) {
 				loaded={loaded}
 			/>
 			{kind === "expense" && <Pace month={month} index={index} />}
+			{kind === "expense" && <WhoPaid month={month} index={index} />}
 			{data.length > 0 && <Breakdown data={data} total={total} kind={kind} />}
 		</div>
 	);

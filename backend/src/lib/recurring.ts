@@ -49,6 +49,7 @@ export const runRecurring = async (): Promise<number> => {
 					type: template.type,
 					tagId: template.tagId,
 					recurringId: template.id,
+					paidBy: template.paidBy,
 					createdAt: Date.now(),
 				})),
 			);

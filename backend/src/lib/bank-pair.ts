@@ -20,6 +20,32 @@ export interface MatchTransaction {
 	amount: string;
 }
 
+/**
+ * A payment split over several categories is one payment for the bank: its
+ * rows collapse into the first one, carrying the sum. Taken as soon as any
+ * row of the group is linked.
+ */
+export const collapseSplits = <
+	T extends MatchTransaction & { splitId: string | null },
+>(
+	rows: T[],
+	taken: Set<string>,
+): T[] => {
+	const groups = new Map<string, T[]>();
+	const result: T[] = [];
+	for (const row of rows) {
+		if (!row.splitId) result.push(row);
+		else groups.set(row.splitId, [...(groups.get(row.splitId) ?? []), row]);
+	}
+	for (const group of groups.values()) {
+		if (group.some((row) => taken.has(row.id))) continue;
+		const [first] = [...group].sort((a, b) => a.id.localeCompare(b.id));
+		const total = group.reduce((sum, row) => sum + Number(row.amount), 0);
+		result.push({ ...first, amount: total.toFixed(2) });
+	}
+	return result;
+};
+
 const cents = (value: string) => Math.round(Number(value) * 100);
 const day = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
 

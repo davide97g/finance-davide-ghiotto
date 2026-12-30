@@ -9,7 +9,7 @@ struct ProfileView: View {
     @State private var confirmLogout = false
     @State private var biometricOn = Biometrics.isEnabled
     @State private var askPassword = false
-    /// Simulator screenshots: `-manage categories|tags|recurring` opens that screen.
+    /// Simulator screenshots: `-manage categories|tags|recurring|subscriptions` opens that screen.
     @State private var debugManage: String? = {
         #if DEBUG
         UserDefaults.standard.string(forKey: "manage")
@@ -116,6 +116,8 @@ struct ProfileView: View {
                     linkRow("number", "Tags", detail: "\(store.tags.count)") { TagsView() }
                     divider
                     linkRow("repeat", "Recurring", detail: nil) { RecurringView() }
+                    divider
+                    linkRow("calendar.badge.clock", "Subscriptions", detail: nil) { SubscriptionsView() }
                 }
 
                 group {
@@ -143,6 +145,7 @@ struct ProfileView: View {
             switch debugManage {
             case "tags": TagsView()
             case "recurring": RecurringView()
+            case "subscriptions": SubscriptionsView()
             case "cards": CardSetupView()
             case "notifications": NotificationsView()
             default: CategoriesView()

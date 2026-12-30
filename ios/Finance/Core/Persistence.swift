@@ -21,9 +21,30 @@ struct PendingOp: Codable, Identifiable, Hashable {
     /// Held back until then (a delete waits out its undo window).
     var notBefore: Date?
     var attempts = 0
+    /// Sent without a clear answer: the server may hold it. Optional so
+    /// outboxes written by earlier builds still decode.
+    var maybeSent: Bool?
+
+    /// The id a create asks the server to use, the same on every replay, so
+    /// one that arrived without us hearing back is not stored twice.
+    var serverId: String { id.uuidString.replacingOccurrences(of: "-", with: "") }
 
     /// Stands in for the item's `photoURL` until the upload is through.
     var localPhotoURL: String? { photo == nil ? nil : "local-\(id.uuidString)" }
+}
+
+/// A create's body with the id it asks for next to the payload's own fields.
+struct CreateBody<Payload: Encodable>: Encodable {
+    let id: String
+    let payload: Payload
+
+    private enum Key: String, CodingKey { case id }
+
+    func encode(to encoder: Encoder) throws {
+        try payload.encode(to: encoder)
+        var container = encoder.container(keyedBy: Key.self)
+        try container.encode(id, forKey: .id)
+    }
 }
 
 /// Everything the app needs to open without a network: the last server state
@@ -40,6 +61,7 @@ struct Snapshot: Codable {
     var groceries: [ChecklistItem]?
     var todos: [ChecklistItem]?
     var budgets: Budgets?
+    var household: Household?
     var savedAt = Date.now
 }
 

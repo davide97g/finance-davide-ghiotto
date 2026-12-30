@@ -34,6 +34,8 @@ final class AppStore {
     private(set) var groceries: [ChecklistItem] = []
     private(set) var todos: [ChecklistItem] = []
     private(set) var budgets = Budgets()
+    /// Members and settle-up; cached, so payers have names offline.
+    private(set) var household: Household?
     private(set) var byYear: [Int: [Transaction]] = [:] { didSet { rebuildIndexes() } }
     private(set) var outbox: [PendingOp] = [] { didSet { pendingIds = Set(outbox.map(\.transactionId)) } }
 
@@ -56,6 +58,7 @@ final class AppStore {
     private let api = APIClient.shared
     private var events: EventStream?
     private var pendingRefresh: Task<Void, Never>?
+    private var changedCollections: Set<String> = []
     private var persistTask: Task<Void, Never>?
     private var loadingYears: Set<Int> = []
     private var inFlightOp: UUID?
@@ -76,12 +79,13 @@ final class AppStore {
     }
 
     #if DEBUG
-    func byYearForDemo(_ rows: [Int: [Transaction]], groceries: [ChecklistItem], todos: [ChecklistItem], budgets: Budgets) {
+    func byYearForDemo(_ rows: [Int: [Transaction]], groceries: [ChecklistItem], todos: [ChecklistItem], budgets: Budgets, household: Household) {
         demo = true
         byYear = rows
         self.groceries = groceries
         self.todos = todos
         self.budgets = budgets
+        self.household = household
     }
     #endif
 
@@ -184,6 +188,7 @@ final class AppStore {
         BankStore.shared.wipe()
         NetWorthStore.shared.wipe()
         InvestmentsStore.shared.wipe()
+        ForecastStore.shared.wipe()
         PhotoCache.shared.wipe()
         withAnimation(.smooth) { phase = .signedOut }
     }
@@ -198,6 +203,7 @@ final class AppStore {
         groceries = []
         todos = []
         budgets = Budgets()
+        household = nil
         idMap = [:]
         sessionExpired = false
     }
@@ -215,6 +221,7 @@ final class AppStore {
         groceries = snapshot.groceries ?? []
         todos = snapshot.todos ?? []
         budgets = snapshot.budgets ?? Budgets()
+        household = snapshot.household
         // Photos still waiting to upload exist only in the outbox.
         for op in outbox where op.kind == .listPhoto {
             if let path = op.localPhotoURL, let image = op.photo.flatMap(UIImage.init(data:)) {
@@ -225,7 +232,7 @@ final class AppStore {
 
     private func snapshot() -> Snapshot {
         Snapshot(userId: user?.uid, user: user, categories: categories, tags: tags, usage: usage,
-                 byYear: byYear, outbox: outbox, groceries: groceries, todos: todos, budgets: budgets)
+                 byYear: byYear, outbox: outbox, groceries: groceries, todos: todos, budgets: budgets, household: household)
     }
 
     func schedulePersist() {
@@ -336,7 +343,7 @@ final class AppStore {
             switch op.kind {
             case .create, .update:
                 guard let payload = op.payload else { continue }
-                result.removeAll { $0.id == op.transactionId }
+                result.removeAll { $0.id == op.transactionId || $0.id == op.serverId }
                 let row = Transaction(id: op.transactionId, payload: payload)
                 if row.yearValue == year { result.append(row) }
             case .delete:
@@ -365,8 +372,9 @@ final class AppStore {
         defer { isRefreshing = false }
         await flush()
         async let lists: Void = loadLists()
+        async let people: Void = loadHousehold()
         await loadMeta()
-        _ = await lists
+        _ = await (lists, people)
         var years = Set(byYear.keys)
         let now = MonthKey.current
         years.insert(now.year)
@@ -398,28 +406,107 @@ final class AppStore {
     /// A burst of change events costs one re-read, and never while our own
     /// outbox is mid-flight (the overlay would briefly double a row).
     private func scheduleRefresh(_ collection: String) {
+        if ["transactions", "recurring", "settings", "categories", "bank"].contains(collection) { ForecastStore.shared.markStale() }
+        // One change can announce two collections: keep both.
+        changedCollections.insert(collection)
         pendingRefresh?.cancel()
         pendingRefresh = Task {
             try? await Task.sleep(for: .milliseconds(400))
             while isSyncing { try? await Task.sleep(for: .milliseconds(300)) }
-            guard !Task.isCancelled else { return }
-            switch collection {
-            case "transactions":
-                for year in byYear.keys { await loadYear(year, force: true) }
-            case "categories", "tags", "settings":
-                await loadMeta()
-            case "groceries":
-                await loadList(.groceries)
-            case "todo":
-                await loadList(.todo)
-            case "bank":
-                await BankStore.shared.changed()
-            case "investments":
-                await InvestmentsStore.shared.changed()
-            case "profile":
-                await reloadUser()
-            default: break
+            for collection in changedCollections {
+                guard !Task.isCancelled else { return }
+                await reread(collection)
+                // Cut short by a newer event: leave it for that round.
+                if !Task.isCancelled { changedCollections.remove(collection) }
             }
+        }
+    }
+
+    private func reread(_ collection: String) async {
+        switch collection {
+        case "transactions":
+            await reloadTransactions()
+            // What was paid since the last settle-up moved too.
+            if household?.settleUp == true { await loadHousehold() }
+        case "categories", "tags":
+            await loadMeta()
+        case "settings":
+            await loadMeta()
+            await NetWorthStore.shared.loadPots()
+        case "household":
+            await loadHousehold()
+        case "groceries":
+            await loadList(.groceries)
+        case "todo":
+            await loadList(.todo)
+        case "bank":
+            await BankStore.shared.changed()
+        case "investments":
+            await InvestmentsStore.shared.changed()
+        case "profile":
+            await reloadUser()
+        default: break
+        }
+    }
+
+    /// Every year on the phone, again (a bank rule just added some).
+    func reloadTransactions() async {
+        for year in byYear.keys { await loadYear(year, force: true) }
+    }
+
+    // MARK: Household
+
+    var members: [HouseholdMember] { household?.members ?? [] }
+    func member(_ uid: String?) -> HouseholdMember? { uid.flatMap { id in members.first { $0.uid == id } } }
+
+    /// The payer's name on a row, when it is somebody else.
+    func otherPayer(_ transaction: Transaction) -> String? {
+        guard let uid = transaction.paidBy, uid != user?.uid else { return nil }
+        return member(uid)?.name
+    }
+
+    func loadHousehold() async {
+        guard !demo, isOnline, !sessionExpired else { return }
+        // Older servers have no such route: keep what we know.
+        guard let fresh: Household = try? await api.get("/household") else { return }
+        if fresh != household { household = fresh }
+        schedulePersist()
+    }
+
+    /// Splitting expenses evenly, on or off. Counts from the moment it's on.
+    func setSettleUp(_ on: Bool) async {
+        struct Body: Encodable { let settleUp: Bool }
+        await changeHousehold { try await self.api.put("/household", Body(settleUp: on)) } demo: { $0.settleUp = on }
+    }
+
+    /// "We're even": the count starts again from now.
+    func markSettled() async {
+        struct Empty: Encodable {}
+        await changeHousehold { try await self.api.post("/household/settle", Empty()) } demo: {
+            $0.transfers = []
+            $0.paid = $0.paid.mapValues { _ in 0 }
+        }
+    }
+
+    private func changeHousehold(_ send: () async throws -> Household, demo change: (inout Household) -> Void) async {
+        if demo {
+            withAnimation(.snappy) { if household != nil { change(&household!) } }
+            return
+        }
+        guard isOnline else {
+            show(.info("Connect to the internet to change this."))
+            Haptics.error()
+            return
+        }
+        do {
+            // Expenses still queued belong to the count.
+            await flush()
+            let fresh = try await send()
+            withAnimation(.snappy) { household = fresh }
+            schedulePersist()
+            Haptics.success()
+        } catch {
+            handle(error)
         }
     }
 
@@ -469,6 +556,10 @@ final class AppStore {
 
     @discardableResult
     func save(_ payload: TransactionPayload, editing original: Transaction?, repeatMonthly: Bool) -> BudgetAlert? {
+        var payload = payload
+        // Spell out what the server would assume, so the row reads the same before it syncs.
+        if payload.paidBy == nil { payload.paidBy = original.map { $0.paidBy ?? "" } ?? user?.uid }
+        if payload.splitId == nil { payload.splitId = original?.splitId }
         let month = DateFormatting.day(from: payload.date).map(MonthKey.init(date:))
         let before = month.map { budgetUsage(in: $0) } ?? [:]
         let id = original.map { idMap[$0.id] ?? $0.id } ?? Transaction.localPrefix + UUID().uuidString
@@ -478,7 +569,7 @@ final class AppStore {
             usage[payload.category, default: 0] += 1
             outbox.append(PendingOp(kind: .create, transactionId: id, payload: payload))
         } else if let index = outbox.firstIndex(where: {
-            $0.transactionId == id && ($0.kind == .create || $0.kind == .update) && $0.id != inFlightOp
+            $0.transactionId == id && ($0.kind == .update || ($0.kind == .create && $0.maybeSent != true)) && $0.id != inFlightOp
         }) {
             // Fold the edit into the queued create/update: one request, not two.
             outbox[index].payload = payload
@@ -491,7 +582,7 @@ final class AppStore {
                 description: payload.description, amount: payload.amount, category: payload.category,
                 type: payload.type, tag: payload.tag, dayOfMonth: Calendar.current.component(.day, from: date),
                 active: true, lastPeriod: DateFormatting.period(date),
-                createdAt: Int64(Date.now.timeIntervalSince1970 * 1000))
+                createdAt: Int64(Date.now.timeIntervalSince1970 * 1000), paidBy: payload.paidBy)
             outbox.append(PendingOp(kind: .recurring, transactionId: "", recurring: template))
         }
         afterWrite()
@@ -500,13 +591,29 @@ final class AppStore {
                                    category: payload.category, store: self)
     }
 
+    /// One payment across several categories: the first part replaces the row
+    /// being edited (or is new), the others are created. Every part goes
+    /// through the outbox on its own, tied by `splitId`.
+    @discardableResult
+    func saveSplit(_ parts: [TransactionPayload], editing original: Transaction?) -> BudgetAlert? {
+        var alert: BudgetAlert?
+        for (index, part) in parts.enumerated() {
+            let crossed = save(part, editing: index == 0 ? original : nil, repeatMonthly: false)
+            // Over a limit matters more than close to one.
+            if let crossed, alert == nil || (crossed.over && alert?.over == false) { alert = crossed }
+        }
+        return alert
+    }
+
     func delete(_ transaction: Transaction) {
         let id = idMap[transaction.id] ?? transaction.id
         withAnimation(.smooth) {
             for year in byYear.keys { byYear[year]?.removeAll { $0.id == transaction.id || $0.id == id } }
         }
-        let createQueued = outbox.contains { $0.transactionId == id && $0.kind == .create && $0.id != inFlightOp }
-        outbox.removeAll { $0.transactionId == id && $0.kind != .delete && $0.id != inFlightOp }
+        // A create that may have reached the server stays, and the delete follows it.
+        let settled = { (op: PendingOp) in op.id == self.inFlightOp || (op.kind == .create && op.maybeSent == true) }
+        let createQueued = outbox.contains { $0.transactionId == id && $0.kind == .create && !settled($0) }
+        outbox.removeAll { $0.transactionId == id && $0.kind != .delete && !settled($0) }
         if !createQueued {
             outbox.append(PendingOp(kind: .delete, transactionId: id, notBefore: .now.addingTimeInterval(Self.undoWindow)))
         }
@@ -547,7 +654,17 @@ final class AppStore {
     func flush() async {
         guard !demo, !isSyncing, !outbox.isEmpty, networkUp, !sessionExpired else { return }
         isSyncing = true
-        defer { isSyncing = false; inFlightOp = nil; schedulePersist() }
+        var sent = false
+        defer {
+            isSyncing = false
+            inFlightOp = nil
+            schedulePersist()
+            // The server doesn't echo our own writes back as events.
+            if sent {
+                ForecastStore.shared.markStale()
+                if household?.settleUp == true { Task { await loadHousehold() } }
+            }
+        }
 
         while let op = outbox.first {
             if let notBefore = op.notBefore, notBefore > .now {
@@ -560,10 +677,15 @@ final class AppStore {
                 return
             }
             inFlightOp = op.id
+            if op.kind == .create, op.maybeSent != true, let index = outbox.firstIndex(where: { $0.id == op.id }) {
+                outbox[index].maybeSent = true
+                schedulePersist()
+            }
             do {
                 switch op.kind {
                 case .create:
-                    let saved: Transaction = try await api.post("/transactions", op.payload)
+                    guard let payload = op.payload else { break }
+                    let saved: Transaction = try await api.post("/transactions", CreateBody(id: op.serverId, payload: payload))
                     adoptServerId(local: op.transactionId, saved: saved)
                 case .update:
                     let target = idMap[op.transactionId] ?? op.transactionId
@@ -574,7 +696,8 @@ final class AppStore {
                 case .delete:
                     try await api.delete("/transactions/\(idMap[op.transactionId] ?? op.transactionId)")
                 case .recurring:
-                    let _: Recurring = try await api.post("/recurring", op.recurring)
+                    guard let template = op.recurring else { break }
+                    let _: Recurring = try await api.post("/recurring", CreateBody(id: op.serverId, payload: template))
                 case .listCreate:
                     guard let list = op.list else { break }
                     let saved: ChecklistItem = try await api.post("/\(list.rawValue)", op.item)
@@ -593,8 +716,13 @@ final class AppStore {
                     let _: Budgets = try await api.put("/settings/budgets", op.budgets)
                 }
                 outbox.removeAll { $0.id == op.id }
+                if [.create, .update, .delete, .recurring, .budgets].contains(op.kind) { sent = true }
                 markOnline()
             } catch {
+                // Never left the phone this time, and no earlier try did: still ours to edit.
+                if op.maybeSent != true, Self.neverSent(error), let index = outbox.firstIndex(where: { $0.id == op.id }) {
+                    outbox[index].maybeSent = nil
+                }
                 if Self.isNetwork(error) {
                     isOnline = false
                     return
@@ -620,6 +748,12 @@ final class AppStore {
         }
     }
 
+    /// No connection was ever made, so the server cannot have the write.
+    private static func neverSent(_ error: Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        return [.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .dataNotAllowed].contains(code)
+    }
+
     private func adoptServerId(local: String, saved: Transaction) {
         idMap[local] = saved.id
         for index in outbox.indices where outbox[index].transactionId == local {
@@ -640,6 +774,7 @@ final class AppStore {
     func adoptExternal(_ transaction: Transaction) {
         upsert(transaction, replacing: nil)
         schedulePersist()
+        ForecastStore.shared.markStale()
     }
 
     private func upsert(_ transaction: Transaction, replacing oldId: String?, animated: Bool = true) {
@@ -920,7 +1055,8 @@ final class AppStore {
                     pending.append(TransactionPayload(date: date, amount: template.amount, description: template.description,
                                                       category: template.category, type: template.type, tag: template.tag,
                                                       recurringId: template.id,
-                                                      createdAt: Date.now.timeIntervalSince1970 * 1000))
+                                                      createdAt: Date.now.timeIntervalSince1970 * 1000,
+                                                      paidBy: template.paidBy ?? ""))
                     last = period
                     period = Self.nextPeriod(period)
                 }

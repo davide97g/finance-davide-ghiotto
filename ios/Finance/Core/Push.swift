@@ -19,6 +19,21 @@ final class PushStore {
         var bank = true
         var consent = true
         var largeExpense = 100
+        /// Monday's recap of the week.
+        var digest = true
+
+        init() {}
+
+        /// Preferences saved by an earlier build lack the newer keys.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            budget = try c.decodeIfPresent(Bool.self, forKey: .budget) ?? true
+            partner = try c.decodeIfPresent(Bool.self, forKey: .partner) ?? true
+            bank = try c.decodeIfPresent(Bool.self, forKey: .bank) ?? true
+            consent = try c.decodeIfPresent(Bool.self, forKey: .consent) ?? true
+            largeExpense = try c.decodeIfPresent(Int.self, forKey: .largeExpense) ?? 100
+            digest = try c.decodeIfPresent(Bool.self, forKey: .digest) ?? true
+        }
     }
 
     private struct Device: Decodable { let configured: Bool }

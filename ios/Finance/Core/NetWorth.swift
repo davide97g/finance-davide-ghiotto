@@ -55,6 +55,33 @@ struct SavingsGoal: Codable, Hashable {
     var title: String { (label?.isEmpty == false ? label : nil) ?? "Savings goal" }
 }
 
+/// Money put aside for one thing. The household's list lives in
+/// `settings/goals`; `saved` is typed by hand, not read from a bank.
+struct SavingsPot: Codable, Hashable, Identifiable {
+    var id: String
+    var label: String
+    var amount: Double
+    var saved: Double
+    /// "YYYY-MM-DD"
+    var date: String?
+
+    var remaining: Double { max(amount - saved, 0) }
+    var isReached: Bool { remaining <= 0 }
+    /// 0…1
+    var fraction: Double { amount > 0 ? min(max(saved / amount, 0), 1) : 0 }
+
+    /// What to put aside each month to get there by the date; nil without a
+    /// date ahead, or once reached.
+    func monthly(today: Date = .now) -> (amount: Double, by: MonthKey)? {
+        guard !isReached, let target = date.flatMap(DateFormatting.day(from:)),
+              target >= Calendar.current.startOfDay(for: today) else { return nil }
+        let now = MonthKey(date: today), end = MonthKey(date: target)
+        // This month counts, and round up: the same figure as on the web.
+        let months = (end.year - now.year) * 12 + end.month - now.month + 1
+        return ((remaining / Double(months)).rounded(.up), end)
+    }
+}
+
 /// Where the household stands against its goal. Pure, so it is unit-tested.
 struct GoalProgress: Equatable {
     enum Verdict: Equatable { case reached, onTrack, behind, noPace, datePassed }
@@ -150,6 +177,8 @@ final class NetWorthStore {
 
     private(set) var series: NetWorthSeries?
     private(set) var goal: SavingsGoal?
+    /// "Set aside": any number of smaller goals.
+    private(set) var pots: [SavingsPot] = []
     private(set) var isLoading = false
     /// The Net worth sheet, opened from the Home card.
     var isPresented = false
@@ -162,7 +191,10 @@ final class NetWorthStore {
     private struct Cache: Codable {
         var series: NetWorthSeries?
         var goal: SavingsGoal?
+        var pots: [SavingsPot]?
     }
+
+    private struct PotsDocument: Codable { var goals: [SavingsPot]? }
 
     /// The setting may hold `{}` after the goal was removed.
     private struct GoalDocument: Decodable {
@@ -185,11 +217,12 @@ final class NetWorthStore {
               let cache = try? JSONDecoder().decode(Cache.self, from: data) else { return }
         series = cache.series
         goal = cache.goal
+        pots = cache.pots ?? []
     }
 
     private func persist() {
         guard !app.isDemo, let url = Self.cacheURL else { return }
-        let cache = Cache(series: series, goal: goal)
+        let cache = Cache(series: series, goal: goal, pots: pots)
         Task.detached(priority: .utility) {
             guard let data = try? JSONEncoder().encode(cache) else { return }
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -200,6 +233,7 @@ final class NetWorthStore {
     func wipe() {
         series = nil
         goal = nil
+        pots = []
         if let url = Self.cacheURL { try? FileManager.default.removeItem(at: url) }
     }
 
@@ -217,7 +251,8 @@ final class NetWorthStore {
         defer { isLoading = false }
         async let s: NetWorthSeries? = try? api.get("/networth?months=24")
         async let g: GoalDocument? = try? api.get("/settings/goal")
-        let (fresh, document) = await (s, g)
+        async let p: Void = loadPots()
+        let (fresh, document, _) = await (s, g, p)
         if let fresh { series = fresh }
         // A failed read leaves the goal alone; `null` or `{}` clears it.
         if fresh != nil { goal = document?.goal }
@@ -241,6 +276,56 @@ final class NetWorthStore {
         do {
             let _: Body = try await api.put("/settings/goal", body)
             withAnimation(.snappy) { self.goal = goal }
+            persist()
+            Haptics.success()
+            return true
+        } catch {
+            app.show(.error(error.localizedDescription))
+            return false
+        }
+    }
+
+    /// A failed read keeps what we have; `null` means no goals yet.
+    func loadPots() async {
+        guard app.isOnline, app.phase == .signedIn, !app.isDemo else { return }
+        guard let fresh = try? await readPots() else { return }
+        if fresh != pots { withAnimation(.snappy) { pots = fresh } }
+        persist()
+    }
+
+    private func readPots() async throws -> [SavingsPot] {
+        let document: PotsDocument? = try await api.get("/settings/goals")
+        return document?.goals ?? []
+    }
+
+    /// Adds or replaces one goal.
+    func save(pot: SavingsPot) async -> Bool {
+        await changePots { list in
+            if let index = list.firstIndex(where: { $0.id == pot.id }) { list[index] = pot } else { list.append(pot) }
+        }
+    }
+
+    func remove(pot: SavingsPot) async -> Bool {
+        await changePots { list in list.removeAll { $0.id == pot.id } }
+    }
+
+    /// The setting is one document: change the server's current copy, so a
+    /// goal just added on another device is not lost.
+    private func changePots(_ change: (inout [SavingsPot]) -> Void) async -> Bool {
+        if app.isDemo {
+            withAnimation(.snappy) { change(&pots) }
+            return true
+        }
+        guard app.isOnline else {
+            app.show(.info("Saving a goal needs a connection"))
+            Haptics.error()
+            return false
+        }
+        do {
+            var next = try await readPots()
+            change(&next)
+            let _: PotsDocument = try await api.put("/settings/goals", PotsDocument(goals: next))
+            withAnimation(.snappy) { pots = next }
             persist()
             Haptics.success()
             return true
@@ -279,6 +364,11 @@ final class NetWorthStore {
                                 cash: cash, investments: invested > 0 ? invested : nil, investmentsSince: since)
         let year = MonthKey.current.year + 2
         goal = SavingsGoal(amount: 100_000, date: "\(year)-12-31", label: "House deposit")
+        pots = [
+            SavingsPot(id: "g1", label: "Japan trip", amount: 4_500, saved: 1_850, date: "\(year - 1)-06-30"),
+            SavingsPot(id: "g2", label: "New sofa", amount: 1_200, saved: 1_200),
+            SavingsPot(id: "g3", label: "Emergency fund", amount: 10_000, saved: 6_400),
+        ]
     }
     #endif
 }

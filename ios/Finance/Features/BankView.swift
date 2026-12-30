@@ -12,6 +12,7 @@ struct BankView: View {
     @State private var query = ""
     @State private var expanded: String?
     @State private var showInbox = false
+    @State private var showRules = false
     @State private var reviewing: InboxMovement?
 
     var body: some View {
@@ -48,6 +49,10 @@ struct BankView: View {
                 Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close")
             }
             ToolbarItem(placement: .topBarTrailing) {
+                Button("Rules") { Haptics.tap(); showRules = true }
+                    .disabled(bank.availability != .on)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { Task { await bank.sync() } } label: {
                     if bank.isSyncing { ProgressView() } else { Image(systemName: "arrow.triangle.2.circlepath") }
                 }
@@ -59,7 +64,8 @@ struct BankView: View {
         .task {
             await reload(full: true)
             #if DEBUG
-            // Simulator screenshots: `-initialTab bank -bankReview 1`.
+            // Simulator screenshots: `-initialTab bank -bankReview 1` or `-bankRules 1`.
+            if UserDefaults.standard.bool(forKey: "bankRules") { showRules = true }
             if UserDefaults.standard.bool(forKey: "bankReview") { reviewing = bank.inbox.first }
             #endif
         }
@@ -69,6 +75,7 @@ struct BankView: View {
             await bank.loadMonth(month, account: account, query: query)
         }
         .navigationDestination(isPresented: $showInbox) { InboxView() }
+        .navigationDestination(isPresented: $showRules) { BankRulesView() }
         .sheet(item: $reviewing) { movement in
             ReviewSheet(movement: movement)
                 .presentationDetents([.large])
@@ -366,6 +373,7 @@ struct BankView: View {
         let (text, symbol): (String, String) = switch movement.matchedBy {
         case "auto": ("Matched automatically", "sparkles")
         case "manual": ("Linked by you", "link")
+        case "rule": ("By rule", "wand.and.stars")
         default: ("Imported", "square.and.arrow.down")
         }
         HStack(spacing: 10) {
@@ -399,6 +407,7 @@ struct BankView: View {
                 if movement.matchedBy == "auto" {
                     Image(systemName: "sparkles").font(.app(9, .bold)).accessibilityLabel("matched automatically")
                 }
+                if movement.matchedBy == "rule" { Text("· By rule") }
             }
         case .new:
             Text("to review")
@@ -408,7 +417,11 @@ struct BankView: View {
                 .padding(.vertical, 2)
                 .background(Color(light: "#FFF0D2", dark: "#3A2E12"), in: Capsule())
         case .dismissed:
-            Text("dismissed")
+            switch movement.matchedBy {
+            case "transfer": Text("Transfer")
+            case "rule": Text("dismissed · By rule")
+            default: Text("dismissed")
+            }
         }
     }
 
@@ -585,8 +598,15 @@ private struct ReviewSheet: View {
     @State private var note = ""
     @State private var tag: String?
     @State private var saving = false
+    /// Also make a rule out of what is chosen here.
+    @State private var always = false
 
     private var dismissed: Bool { movement.status == .dismissed }
+    /// What a rule would match on; the server wants three characters at least.
+    private var pattern: String? {
+        guard let text = movement.counterparty?.trimmingCharacters(in: .whitespacesAndNewlines), text.count >= 3 else { return nil }
+        return text
+    }
 
     var body: some View {
         NavigationStack {
@@ -693,6 +713,23 @@ private struct ReviewSheet: View {
                     .background(Theme.surface, in: Capsule())
             }
         }
+
+        if let pattern {
+            Toggle(isOn: $always) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Always do this for “\(pattern)”").font(.app(15, .medium)).foregroundStyle(Theme.ink)
+                    if !store.isOnline {
+                        Text("Rules need a connection").font(.app(12)).foregroundStyle(Theme.ink2)
+                    }
+                }
+            }
+            .tint(Theme.income)
+            .disabled(!store.isOnline || saving)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            .onChange(of: store.isOnline) { _, online in if !online { always = false } }
+        }
     }
 
     @ViewBuilder
@@ -706,13 +743,13 @@ private struct ReviewSheet: View {
         } else {
             HStack(spacing: 10) {
                 Button("Dismiss") {
-                    run("Dismissed") { await bank.setStatus([movement.id], to: .dismissed); return true }
+                    run("Dismissed", rule: .dismiss) { await bank.setStatus([movement.id], to: .dismissed); return true }
                 }
                 .buttonStyle(PrimaryButtonStyle(fill: Theme.surface, ink: Theme.ink))
                 .disabled(saving)
                 Button {
                     guard let category else { return }
-                    run("Imported") {
+                    run("Imported", rule: .import) {
                         await bank.importMovement(movement, category: category,
                                                   description: note.trimmingCharacters(in: .whitespaces), tag: tag)
                     }
@@ -725,16 +762,35 @@ private struct ReviewSheet: View {
         }
     }
 
-    private func run(_ message: String, _ action: @escaping () async -> Bool) {
+    private func run(_ message: String, rule: BankRule.Action? = nil, _ action: @escaping () async -> Bool) {
         saving = true
         Task {
-            let done = await action()
-            saving = false
-            if done {
-                store.show(.success(message))
-                dismiss()
+            guard await action() else {
+                saving = false
+                return
             }
+            var text: String? = message
+            if let rule, always, let pattern { text = await saveRule(rule, pattern: pattern) }
+            saving = false
+            // nil: the rule failed and its error is already showing.
+            if let text { store.show(.success(text)) }
+            dismiss()
         }
+    }
+
+    /// After the movement itself is done, so the rule's count is about the others.
+    private func saveRule(_ action: BankRule.Action, pattern: String) async -> String? {
+        await bank.settled()
+        guard let applied = await PlanningAPI.createRule(pattern: pattern, type: movement.type, action: action,
+                                                         category: action == .import ? category : nil,
+                                                         tag: action == .import ? tag : nil) else { return nil }
+        guard applied > 0 else { return "Rule saved" }
+        // Our own change is not announced back to us.
+        Task {
+            await bank.changed()
+            await store.reloadTransactions()
+        }
+        return "Rule saved, \(applied) more handled"
     }
 }
 

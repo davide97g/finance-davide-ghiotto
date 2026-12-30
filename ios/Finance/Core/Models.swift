@@ -44,6 +44,10 @@ struct Transaction: Codable, Identifiable, Hashable {
     var tag: String?
     var recurringId: String?
     var createdAt: Double?
+    /// Household member who paid; nil means shared (or never set).
+    var paidBy: String? = nil
+    /// Links the parts of one payment split across categories.
+    var splitId: String? = nil
 
     var day: Date { DateFormatting.day(from: date) ?? .distantPast }
     var signedAmount: Double { type == .expense ? -amount : amount }
@@ -54,16 +58,19 @@ struct Transaction: Codable, Identifiable, Hashable {
     static let localPrefix = "local-"
 
     init(id: String, date: String, month: String, year: String, amount: Double, description: String,
-         category: String, type: TransactionType, tag: String? = nil, recurringId: String? = nil, createdAt: Double? = nil) {
+         category: String, type: TransactionType, tag: String? = nil, recurringId: String? = nil, createdAt: Double? = nil,
+         paidBy: String? = nil, splitId: String? = nil) {
         self.id = id; self.date = date; self.month = month; self.year = year; self.amount = amount
         self.description = description; self.category = category; self.type = type; self.tag = tag
         self.recurringId = recurringId; self.createdAt = createdAt
+        self.paidBy = paidBy; self.splitId = splitId
     }
 
     init(id: String, payload p: TransactionPayload) {
         self.init(id: id, date: p.date, month: p.month, year: p.year, amount: p.amount, description: p.description,
                   category: p.category, type: p.type, tag: p.tag, recurringId: p.recurringId,
-                  createdAt: p.createdAt.map(Double.init))
+                  createdAt: p.createdAt.map(Double.init),
+                  paidBy: p.paidBy.flatMap { $0.isEmpty ? nil : $0 }, splitId: p.splitId.flatMap { $0.isEmpty ? nil : $0 })
     }
 }
 
@@ -81,9 +88,14 @@ struct TransactionPayload: Codable, Hashable {
     /// Unix ms. A whole number: the column is `bigint`, and a fractional value
     /// makes Postgres reject the insert (500).
     var createdAt: Int64?
+    /// A member's uid, or "" for shared. nil is left out of the body, and the
+    /// server then assumes the caller (create) or keeps what it has (update).
+    var paidBy: String? = nil
+    var splitId: String? = nil
 
     init(date: Date, amount: Double, description: String, category: String,
-         type: TransactionType, tag: String?, recurringId: String? = nil, createdAt: Double? = nil) {
+         type: TransactionType, tag: String?, recurringId: String? = nil, createdAt: Double? = nil,
+         paidBy: String? = nil, splitId: String? = nil) {
         self.date = DateFormatting.iso(date)
         self.month = DateFormatting.monthName(of: date)
         self.year = String(Calendar.current.component(.year, from: date))
@@ -94,12 +106,17 @@ struct TransactionPayload: Codable, Hashable {
         self.tag = tag
         self.recurringId = recurringId
         self.createdAt = createdAt.map { Int64($0.rounded()) }
+        self.paidBy = paidBy
+        self.splitId = splitId
     }
 
     init(_ t: Transaction) {
         date = t.date; month = t.month; year = t.year; amount = t.amount; description = t.description
         category = t.category; type = t.type; tag = t.tag; recurringId = t.recurringId
         createdAt = t.createdAt.map { Int64($0.rounded()) }
+        // Spelled out, so putting a shared row back does not name a payer.
+        paidBy = t.paidBy ?? ""
+        splitId = t.splitId
     }
 }
 
@@ -129,6 +146,8 @@ struct RecurringPayload: Codable, Hashable {
     var active: Bool
     var lastPeriod: String   // YYYY-MM
     var createdAt: Int64
+    /// Same rule as `TransactionPayload.paidBy`.
+    var paidBy: String? = nil
 }
 
 struct Recurring: Codable, Identifiable {
@@ -142,6 +161,29 @@ struct Recurring: Codable, Identifiable {
     var active: Bool
     var lastPeriod: String
     var createdAt: Int64?
+    /// Who pays it; nil means shared. Left out of an update, the server keeps it.
+    var paidBy: String? = nil
+}
+
+struct HouseholdMember: Codable, Identifiable, Hashable {
+    let uid: String
+    /// First name.
+    let name: String
+    var photoURL: String?
+
+    var id: String { uid }
+}
+
+/// `GET /api/household`: who shares the ledger, and the optional settle-up.
+struct Household: Codable, Hashable {
+    struct Transfer: Codable, Hashable { let from: String; let to: String; let amount: Double }
+
+    var members: [HouseholdMember]
+    var settleUp: Bool
+    /// Unix ms the count started from.
+    var settledAt: Double?
+    var paid: [String: Double]
+    var transfers: [Transfer]
 }
 
 /// Groceries and to-dos: the same shape (`backend/src/routes/checklists.ts`).

@@ -31,6 +31,8 @@ struct BankAccount: Codable, Identifiable, Hashable {
     let balanceAt: String?
     let lastSyncAt: String?
     let lastSyncError: String?
+    /// The household member it belongs to; nil means shared.
+    var ownerId: String? = nil
 
     var isEuro: Bool { (currency ?? "EUR") == "EUR" }
     /// What the account holds in euros, for totals.
@@ -127,7 +129,7 @@ struct BankMovement: Codable, Identifiable, Hashable {
     var category: String?
     var amountEur: Double? = nil
     var original: ForeignAmount? = nil
-    /// `auto`, `manual`, `import`, or `unlinked` after an undo.
+    /// `auto`, `manual`, `import`, `rule`, `transfer`, or `unlinked` after an undo.
     var matchedBy: String? = nil
 
     var payee: String { (counterparty?.isEmpty == false ? counterparty : nil) ?? description }
@@ -136,8 +138,8 @@ struct BankMovement: Codable, Identifiable, Hashable {
         let text = description.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty || text.caseInsensitiveCompare(payee) == .orderedSame ? nil : text
     }
-    /// A link a person can undo (an import made the transaction, so it stays).
-    var canUnlink: Bool { status == .imported && transactionId != nil && (matchedBy == "auto" || matchedBy == "manual") }
+    /// A link a person can undo (their own import made the transaction, so it stays).
+    var canUnlink: Bool { status == .imported && transactionId != nil && ["auto", "manual", "rule"].contains(matchedBy) }
 
     var asInbox: InboxMovement {
         InboxMovement(id: id, accountId: accountId, aspspName: aspspName, accountName: accountName, date: date, amount: amount,
@@ -524,7 +526,9 @@ final class BankStore {
         let createdAt = (Date.now.timeIntervalSince1970 * 1000).rounded()
         let payload = TransactionPayload(date: DateFormatting.day(from: movement.date) ?? .now, amount: movement.eur ?? movement.amount,
                                          description: description, category: category, type: movement.type, tag: tag,
-                                         createdAt: createdAt)
+                                         createdAt: createdAt,
+                                         // As the server's import does: the account's owner, or shared.
+                                         paidBy: status?.accounts.first { $0.id == movement.accountId }?.ownerId ?? "")
         app.save(payload, editing: nil, repeatMonthly: false)
         let localId = app.outbox.last { $0.kind == .create && $0.payload?.createdAt == payload.createdAt }?.transactionId
             ?? app.allTransactions.first { $0.createdAt == createdAt }?.id
@@ -587,6 +591,36 @@ final class BankStore {
         }
         if demo { return }
         enqueue(BankOp(kind: .status, ids: ids, status: status, rows: moved))
+    }
+
+    /// Whose account it is: imports from it name that payer. Needs a connection.
+    func setOwner(_ account: BankAccount, to uid: String?) async {
+        guard account.ownerId != uid else { return }
+        if !demo {
+            guard app.isOnline else {
+                app.show(.info("Connect to the internet to change this."))
+                return
+            }
+            struct Body: Encodable { let ownerId: String }
+            struct OK: Decodable { let ok: Bool }
+            // "" is shared; a missing key would mean no change.
+            guard let _: OK = await guarded({
+                try await api.patch("/bank/accounts/\(Self.escape(account.id))", Body(ownerId: uid ?? ""))
+            }) else { return }
+        }
+        // Looked up after the wait: the status may have been re-read meanwhile.
+        guard let index = status?.accounts.firstIndex(where: { $0.id == account.id }) else { return }
+        status?.accounts[index].ownerId = uid
+        persist()
+    }
+
+    /// Waits (a few seconds at most) for the queued actions to reach the server.
+    func settled() async {
+        for _ in 0..<50 where !queue.isEmpty {
+            await flush()
+            if queue.isEmpty { return }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     private func enqueue(_ op: BankOp) {
@@ -721,9 +755,9 @@ final class BankStore {
         availability = .on
         let accounts = [
             BankAccount(id: "a1", sessionId: "s1", aspspName: "Intesa Sanpaolo", name: "Conto Famiglia", iban: "IT60X0542811101000000123456",
-                        currency: "EUR", enabled: true, balance: 8_412.37, balanceAt: nil, lastSyncAt: BankDates.plainString(.now.addingTimeInterval(-3600 * 3)), lastSyncError: nil),
+                        currency: "EUR", enabled: true, balance: 8_412.37, balanceAt: nil, lastSyncAt: BankDates.plainString(.now.addingTimeInterval(-3600 * 3)), lastSyncError: nil, ownerId: "demo2"),
             BankAccount(id: "a2", sessionId: "s2", aspspName: "Revolut", name: "Main", iban: "LT123250012345678901",
-                        currency: "EUR", enabled: true, balance: 1_204.10, balanceAt: nil, lastSyncAt: nil, lastSyncError: nil),
+                        currency: "EUR", enabled: true, balance: 1_204.10, balanceAt: nil, lastSyncAt: nil, lastSyncError: nil, ownerId: "demo"),
             BankAccount(id: "a3", sessionId: "s3", aspspName: "Trade Republic", name: "Cash", iban: "DE89370400440532013000",
                         currency: "EUR", enabled: true, balance: 15_030.00, balanceAt: nil, lastSyncAt: nil, lastSyncError: nil),
             BankAccount(id: "a4", sessionId: "s2", aspspName: "Revolut", name: "USD", iban: "LT123250012345678902",
@@ -743,8 +777,8 @@ final class BankStore {
             BankMovement(id: "m8", accountId: "a2", aspspName: "Revolut", accountName: "Main", iban: accounts[1].iban, date: day(2), amount: 11.10, currency: "EUR", type: .expense, counterparty: "Amazon US", description: "Card payment", status: .new, transactionId: nil, category: nil, original: ForeignAmount(amount: 12, currency: "USD")),
             BankMovement(id: "m3", accountId: "a1", aspspName: "Intesa Sanpaolo", accountName: "Conto Famiglia", iban: accounts[0].iban, date: day(1), amount: 2_475.00, currency: "EUR", type: .earning, counterparty: "BITROCK SRL", description: "Stipendio", status: .imported, transactionId: "y", category: "e1"),
             BankMovement(id: "m4", accountId: "a2", aspspName: "Revolut", accountName: "Main", iban: accounts[1].iban, date: day(1), amount: 42.50, currency: "EUR", type: .expense, counterparty: "Sushi Zen", description: "Card payment", status: .new, transactionId: nil, category: nil),
-            BankMovement(id: "m5", accountId: "a1", aspspName: "Intesa Sanpaolo", accountName: "Conto Famiglia", iban: accounts[0].iban, date: day(3), amount: 950.00, currency: "EUR", type: .expense, counterparty: "Condominio Via Roma", description: "Bonifico affitto", status: .imported, transactionId: "z", category: "c3"),
-            BankMovement(id: "m6", accountId: "a3", aspspName: "Trade Republic", accountName: "Cash", iban: accounts[2].iban, date: day(4), amount: 31.12, currency: "EUR", type: .earning, counterparty: nil, description: "Interest payment", status: .dismissed, transactionId: nil, category: nil),
+            BankMovement(id: "m5", accountId: "a1", aspspName: "Intesa Sanpaolo", accountName: "Conto Famiglia", iban: accounts[0].iban, date: day(3), amount: 950.00, currency: "EUR", type: .expense, counterparty: "Condominio Via Roma", description: "Bonifico affitto", status: .imported, transactionId: "z", category: "c3", matchedBy: "rule"),
+            BankMovement(id: "m6", accountId: "a3", aspspName: "Trade Republic", accountName: "Cash", iban: accounts[2].iban, date: day(4), amount: 31.12, currency: "EUR", type: .earning, counterparty: nil, description: "Interest payment", status: .dismissed, transactionId: nil, category: nil, matchedBy: "transfer"),
             BankMovement(id: "m7", accountId: "a4", aspspName: "Revolut", accountName: "USD", iban: accounts[3].iban, date: day(5), amount: 18.00, currency: "USD", type: .expense, counterparty: "Steam", description: "Card payment", status: .new, transactionId: nil, category: nil, amountEur: 17.14, original: ForeignAmount(amount: 18, currency: "USD")),
         ]
         func total(_ type: TransactionType) -> Double { rows.filter { $0.type == type }.compactMap(\.eur).reduce(0, +) }

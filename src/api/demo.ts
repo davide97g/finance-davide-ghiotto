@@ -7,6 +7,7 @@
  */
 import type { Transaction } from "../models/transaction";
 import { demoInvestments, demoInvestmentsTotal } from "./demoInvestments";
+import { demoPlanning } from "./demoPlanning";
 
 const MONTHS = [
 	"January",
@@ -105,7 +106,10 @@ function buildTransactions(): Transaction[] {
 				text,
 				lo + rand() * (hi - lo),
 				"expense",
-				rand() < 0.1 ? { tag: "t1" } : {},
+				{
+					...(rand() < 0.1 ? { tag: "t1" } : {}),
+					...(i % 5 === 4 ? {} : { paidBy: i % 5 < 3 ? "demo" : "anna" }),
+				},
 			);
 		}
 		if (back % 3 === 1) add(15, "e2", "Rimborso Amazon", 34.9, "earning");
@@ -333,6 +337,19 @@ let goal: Record<string, unknown> = {
 	label: "House deposit",
 };
 
+let pots: Record<string, unknown> = {
+	goals: [
+		{
+			id: "p1",
+			label: "Summer holiday",
+			amount: 3000,
+			saved: 1150,
+			date: `${today.getFullYear() + 1}-06-30`,
+		},
+		{ id: "p2", label: "Emergency fund", amount: 6000, saved: 6000 },
+	],
+};
+
 const demoCash = () =>
 	bankAccounts
 		.filter((a) => a.enabled)
@@ -444,8 +461,11 @@ export async function demoRequest(
 			),
 		);
 	if (path === "/transactions" && method === "POST") {
-		const row = { ...(b as unknown as Transaction), id: `d${Date.now()}` };
-		transactions = [...transactions, row];
+		const row = {
+			...(b as unknown as Transaction),
+			id: String(b.id ?? `d${Date.now()}`),
+		};
+		transactions = [...transactions.filter((t) => t.id !== row.id), row];
 		return row;
 	}
 	const tx = path.match(/^\/transactions\/(.+)$/);
@@ -484,6 +504,10 @@ export async function demoRequest(
 	}
 	const invest = demoInvestments(method, path, q, b, goal, demoCash());
 	if (invest !== undefined) return json(invest);
+	if (path === "/settings/goals") {
+		if (method === "PUT") pots = b as typeof pots;
+		return json(pots);
+	}
 	if (path.startsWith("/settings")) return null;
 	if (path === "/networth") return demoNetWorth(Number(q.get("months") ?? 12));
 
@@ -596,6 +620,8 @@ export async function demoRequest(
 		);
 		return { updated: ids.size };
 	}
+	const planned = demoPlanning(method, path, b, transactions);
+	if (planned !== undefined) return json(planned);
 	if (path === "/bank/sync") return { accounts: 3, added: 0 };
 	if (path === "/bank/aspsps") return [];
 	return {};

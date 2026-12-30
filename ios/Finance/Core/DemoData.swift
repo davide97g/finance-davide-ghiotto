@@ -12,7 +12,7 @@ extension AppStore {
         Recurring(id: "r2", description: "Stipendio", amount: 2850, category: "e1", type: .earning,
                   dayOfMonth: 10, active: true, lastPeriod: DateFormatting.period(.now)),
         Recurring(id: "r3", description: "Netflix", amount: 13.99, category: "c8", type: .expense,
-                  dayOfMonth: 5, active: true, lastPeriod: DateFormatting.period(.now)),
+                  dayOfMonth: 5, active: true, lastPeriod: DateFormatting.period(.now), paidBy: "demo"),
         Recurring(id: "r4", description: "Palestra", amount: 49, category: "c6", type: .expense,
                   dayOfMonth: 15, active: false, lastPeriod: "2026-03"),
     ]
@@ -46,23 +46,30 @@ extension AppStore {
         for back in 0..<14 {
             let lastDay = back == 0 ? Calendar.current.component(.day, from: .now)
                 : (Calendar.current.range(of: .day, in: .month, for: month.firstDay)?.count ?? 28)
-            func add(_ day: Int, _ cat: String, _ text: String, _ amount: Double, _ type: TransactionType, tag: String? = nil, recurring: Bool = false) {
+            func add(_ day: Int, _ cat: String, _ text: String, _ amount: Double, _ type: TransactionType, tag: String? = nil, recurring: Bool = false,
+                     paidBy: String? = nil, split: String? = nil) {
                 guard day <= lastDay else { return }
                 let date = Calendar.current.date(from: DateComponents(year: month.year, month: month.month, day: day))!
                 let t = Transaction(id: UUID().uuidString, date: DateFormatting.iso(date), month: month.name, year: month.yearString,
                                     amount: (amount * 100).rounded() / 100, description: text, category: cat, type: type,
-                                    tag: tag, recurringId: recurring ? "r1" : nil, createdAt: Double(day * 1000 + Int.random(in: 0...999, using: &rng)))
+                                    tag: tag, recurringId: recurring ? "r1" : nil, createdAt: Double(day * 1000 + Int.random(in: 0...999, using: &rng)),
+                                    paidBy: paidBy, splitId: split)
                 rows[month.year, default: []].append(t)
             }
             add(1, "c3", "Affitto", 950, .expense, recurring: true)
             add(5, "c7", "Luce e gas", Double.random(in: 70...140, using: &rng), .expense)
-            add(10, "e1", "Stipendio", 2850, .earning, recurring: true)
-            add(10, "e1", "Stipendio Giulia", 2100, .earning, recurring: true)
+            add(10, "e1", "Stipendio", 2850, .earning, recurring: true, paidBy: "demo")
+            add(10, "e1", "Stipendio Giulia", 2100, .earning, recurring: true, paidBy: "demo2")
+            // One receipt, two categories.
+            add(lastDay, "c1", "Ipermercato", 58.40, .expense, paidBy: "demo2", split: "s\(back)")
+            add(lastDay, "c6", "Ipermercato", 21.90, .expense, paidBy: "demo2", split: "s\(back)")
             if back % 3 == 1 { add(18, "e2", "Rimborso spese", Double.random(in: 60...240, using: &rng), .earning) }
             for _ in 0..<(18 + Int.random(in: 0...8, using: &rng)) {
                 let s = samples.randomElement(using: &rng)!
-                add(Int.random(in: 1...28, using: &rng), s.0, s.1, Double.random(in: s.2, using: &rng), .expense,
-                    tag: Int.random(in: 0...9, using: &rng) == 0 ? "t1" : nil)
+                let day = Int.random(in: 1...28, using: &rng), amount = Double.random(in: s.2, using: &rng)
+                let tag = Int.random(in: 0...9, using: &rng) == 0 ? "t1" : nil
+                // Payers from the day, so the amounts stay the ones they were.
+                add(day, s.0, s.1, amount, .expense, tag: tag, paidBy: day % 5 == 0 ? nil : day % 2 == 0 ? "demo2" : "demo")
             }
             month = month.previous
         }
@@ -72,7 +79,12 @@ extension AppStore {
                                                                               photoURL: $0 == 0 ? ProfilePhoto.demoSample() : nil) },
                       todos: [ChecklistItem(id: "t1", label: "Pay condo fees", checked: false),
                               ChecklistItem(id: "t2", label: "Book car service", checked: false)],
-                      budgets: Budgets(limits: ["total": 2200, "c1": 320, "c2": 180, "c5": 150, "c4": 140]))
+                      budgets: Budgets(limits: ["total": 2200, "c1": 320, "c2": 180, "c5": 150, "c4": 140]),
+                      household: Household(members: [HouseholdMember(uid: "demo", name: "Davide", photoURL: nil),
+                                                     HouseholdMember(uid: "demo2", name: "Giulia", photoURL: nil)],
+                                           settleUp: UserDefaults.standard.bool(forKey: "settleUp"), settledAt: nil,
+                                           paid: ["demo": 412.50, "demo2": 372.50],
+                                           transfers: [.init(from: "demo2", to: "demo", amount: 20)]))
         phase = .signedIn
     }
 }

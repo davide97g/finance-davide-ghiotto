@@ -13,6 +13,7 @@ struct StatsView: View {
     @State private var selectedAngle: Double?
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(spacing: 16) {
                 header
@@ -22,6 +23,11 @@ struct StatsView: View {
             .padding(.bottom, 24)
             .animation(.smooth, value: scope)
             .animation(.smooth, value: kind)
+        }
+        #if DEBUG
+        // Simulator screenshots: `-statsAnchor paid`.
+        .onAppear { if let anchor = UserDefaults.standard.string(forKey: "statsAnchor") { proxy.scrollTo(anchor, anchor: .center) } }
+        #endif
         }
         .scrollIndicators(.hidden)
         .background(Theme.canvas)
@@ -129,7 +135,10 @@ struct StatsView: View {
         let total = data.reduce(0) { $0 + $1.total }
 
         donut(data, total: total)
-        if kind == .expense { pace(month) }
+        if kind == .expense {
+            WhoPaidCard(expenses: rows).id("paid")
+            pace(month)
+        }
         breakdown(data, total: total)
     }
 

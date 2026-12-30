@@ -27,6 +27,7 @@ import {
 	ShoppingCart,
 	Sofa,
 	Sparkles,
+	Split,
 	Tag as TagIcon,
 	TramFront,
 	TrendingUp,
@@ -41,7 +42,10 @@ import { cn } from "../lib/utils";
 import type { Category } from "../models/category";
 import type { Transaction } from "../models/transaction";
 import { useCategoryStore } from "../stores/category";
+import { useHousehold } from "../stores/household";
+import { useSyncStore } from "../stores/sync";
 import { useTagStore } from "../stores/tag";
+import { useUserStore } from "../stores/user";
 import {
 	CategoryName,
 	categoryEmoji,
@@ -491,6 +495,14 @@ export function TransactionRow({
 	);
 	const tag = useTagStore((s) => s.tags.find((x) => x.id === t.tag));
 	const title = categoryTitle(category);
+	const isOnline = useSyncStore((s) => s.isOnline);
+	const me = useUserStore((s) => s.user?.uid);
+	/** Named only when it isn't the person looking. */
+	const payer = useHousehold((s) =>
+		t.paidBy && t.paidBy !== me
+			? s.members.find((m) => m.uid === t.paidBy)?.name
+			: undefined,
+	);
 	return (
 		<button
 			type="button"
@@ -512,8 +524,21 @@ export function TransactionRow({
 							<span className="truncate">{tag.name}</span>
 						</>
 					)}
+					{payer && (
+						<>
+							<span>·</span>
+							<span className="truncate">{payer}</span>
+						</>
+					)}
 					{t.recurringId && (
 						<Repeat className="h-3 w-3 shrink-0" strokeWidth={2.6} />
+					)}
+					{t.splitId && (
+						<Split
+							className="h-3 w-3 shrink-0"
+							strokeWidth={2.6}
+							aria-label="Part of a split payment"
+						/>
 					)}
 				</span>
 			</span>
@@ -527,7 +552,9 @@ export function TransactionRow({
 					{Money.format(signed(t), true)}
 				</span>
 				{t.pending ? (
-					<span className="text-[12px] font-medium text-ink-3">Saving…</span>
+					<span className="text-[12px] font-medium text-ink-3">
+						{isOnline ? "Saving…" : "Waiting to sync"}
+					</span>
 				) : showDate || t.type === "earning" ? (
 					<span className="max-w-[120px] truncate text-[13px] font-medium text-ink-3">
 						{t.type === "earning" ? "Income" : title}

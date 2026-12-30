@@ -68,6 +68,8 @@ export const recurring = pgTable("recurring", {
 	active: boolean("active").notNull().default(true),
 	/** Last generated period as `YYYY-MM`. */
 	lastPeriod: text("last_period").notNull(),
+	/** Who pays it; null = shared. Copied onto every generated transaction. */
+	paidBy: text("paid_by").references(() => users.id, { onDelete: "set null" }),
 	/** Unix milliseconds, as the frontend model stores it. */
 	createdAt: bigint("created_at", { mode: "number" }),
 });
@@ -90,6 +92,15 @@ export const transactions = pgTable(
 		recurringId: text("recurring_id").references(() => recurring.id, {
 			onDelete: "set null",
 		}),
+		/** Who paid; null = shared account, or logged before this existed. */
+		paidBy: text("paid_by").references(() => users.id, {
+			onDelete: "set null",
+		}),
+		/**
+		 * One payment over several categories is several rows with the same
+		 * `splitId`, so every total by category keeps working unchanged.
+		 */
+		splitId: text("split_id"),
 		createdAt: bigint("created_at", { mode: "number" }),
 	},
 	(table) => [
@@ -97,6 +108,7 @@ export const transactions = pgTable(
 		index("transactions_date_idx").on(table.date),
 		index("transactions_category_idx").on(table.categoryId),
 		index("transactions_type_idx").on(table.type),
+		index("transactions_split_idx").on(table.splitId),
 	],
 );
 
@@ -200,6 +212,10 @@ export const bankAccounts = pgTable("bank_accounts", {
 	name: text("name"),
 	iban: text("iban"),
 	currency: text("currency"),
+	/** Whose account it is; null = shared. Becomes `paidBy` of its imports. */
+	ownerId: text("owner_id").references(() => users.id, {
+		onDelete: "set null",
+	}),
 	/** Disabled accounts are kept but no longer synced. */
 	enabled: boolean("enabled").notNull().default(true),
 	balance: numeric("balance", { precision: 14, scale: 2 }),
@@ -253,8 +269,9 @@ export const bankTransactions = pgTable(
 		}),
 		/**
 		 * How the transaction link was made: `import`, `manual`, `auto` (the
-		 * matcher), or `unlinked` once a person undid a link, so the matcher
-		 * leaves that movement alone.
+		 * matcher), `rule` (a bank rule handled it), `transfer` (dismissed as a
+		 * move between own accounts), or `unlinked` once a person undid any of
+		 * those, so nothing automatic touches that movement again.
 		 */
 		matchedBy: text("matched_by"),
 		raw: jsonb("raw").notNull(),
@@ -271,6 +288,25 @@ export const bankTransactions = pgTable(
 		index("bank_transactions_date_idx").on(table.date),
 	],
 );
+
+/**
+ * "Esselunga is groceries": new movements whose payee or text contains
+ * `pattern` are imported with a category, or dismissed, without a tap.
+ */
+export const bankRules = pgTable("bank_rules", {
+	id: text("id").primaryKey(),
+	pattern: text("pattern").notNull(),
+	type: entryType("type").notNull(),
+	/** `import` (needs a category) or `dismiss`. */
+	action: text("action").notNull(),
+	categoryId: text("category_id").references(() => categories.id, {
+		onDelete: "cascade",
+	}),
+	tagId: text("tag_id").references(() => tags.id, { onDelete: "set null" }),
+	createdAt: timestamp("created_at", { withTimezone: true })
+		.notNull()
+		.defaultNow(),
+});
 
 /**
  * One balance per account per day (the last sync of the day wins), written

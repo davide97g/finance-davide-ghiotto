@@ -50,6 +50,13 @@
       "when": 1798501623555,
       "tag": "0006_item_notes_photos",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798637998171,
+      "tag": "0007_payer_splits_rules",
+      "breakpoints": true
     }
   ]
 }

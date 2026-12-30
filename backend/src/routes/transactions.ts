@@ -1,10 +1,10 @@
 import { and, eq, gte, lte } from "drizzle-orm";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { db } from "../db/client";
 import { transactions } from "../db/schema";
 import type { SessionUser } from "../lib/auth";
 import { matchAfterWrite } from "../lib/bank-match";
-import { newId } from "../lib/id";
+import { clientId, newId } from "../lib/id";
 import { afterTransactionCreated } from "../lib/notify";
 import { publish } from "../lib/realtime";
 import { toTransaction } from "../lib/serialize";
@@ -12,6 +12,8 @@ import { toTransaction } from "../lib/serialize";
 export const transactionRoutes = new Hono();
 
 interface TransactionBody {
+	/** Create only: see `clientId`. */
+	id?: string;
 	date: string;
 	month: string;
 	year: string;
@@ -22,6 +24,10 @@ interface TransactionBody {
 	tag?: string | null;
 	recurringId?: string | null;
 	createdAt?: number;
+	/** Absent: whoever is signed in (create) or unchanged (update). Null: shared. */
+	paidBy?: string | null;
+	/** Absent on update: unchanged. */
+	splitId?: string | null;
 }
 
 const toRow = (body: TransactionBody, id: string) => ({
@@ -38,7 +44,16 @@ const toRow = (body: TransactionBody, id: string) => ({
 	// The column is bigint: a fractional ms value (e.g. from a native client)
 	// would make Postgres reject the row with a 500.
 	createdAt: Math.round(body.createdAt ?? Date.now()),
+	// Older app builds send neither key: an update must then keep what is stored.
+	...(body.paidBy !== undefined ? { paidBy: body.paidBy || null } : {}),
+	...(body.splitId !== undefined ? { splitId: body.splitId || null } : {}),
 });
+
+/** The signed-in person; API tokens (other services) pay for nobody. */
+const personOf = (c: Context) => {
+	const user = (c.var as { user?: SessionUser }).user;
+	return user && !user.scope ? user.uid : null;
+};
 
 transactionRoutes.get("/", async (c) => {
 	const { type, month, year, from, to } = c.req.query();
@@ -65,8 +80,22 @@ transactionRoutes.post("/", async (c) => {
 	const body = await c.req.json<TransactionBody>();
 	const [row] = await db
 		.insert(transactions)
-		.values(toRow(body, newId()))
+		.values({
+			paidBy: personOf(c),
+			...toRow(body, clientId(body.id) ?? newId()),
+		})
+		.onConflictDoNothing({ target: transactions.id })
 		.returning();
+	if (!row) {
+		// Replayed: the first attempt got through. Answer as it did, once more.
+		const [stored] = await db
+			.select()
+			.from(transactions)
+			.where(eq(transactions.id, body.id as string));
+		return stored
+			? c.json(toTransaction(stored))
+			: c.json({ error: "not found" }, 404);
+	}
 	publish("transactions", "create");
 	matchAfterWrite([row.date]);
 	// Push alerts (budget crossed, large expense); never delays or fails the write.
@@ -82,7 +111,9 @@ transactionRoutes.post("/bulk", async (c) => {
 
 	const rows = await db
 		.insert(transactions)
-		.values(body.map((item) => toRow(item, newId())))
+		.values(
+			body.map((item) => ({ paidBy: personOf(c), ...toRow(item, newId()) })),
+		)
 		.returning();
 	publish("transactions", "create");
 	matchAfterWrite(rows.map((r) => r.date));

@@ -30,8 +30,9 @@ browser ──► nginx (web) ──► /api ──► Bun/Hono API ──► Po
   `/api/events` for the change feed that replaces `onSnapshot`.
 - **Auth**: email + password, Argon2id hashes, session in an httpOnly cookie.
   No signup route — accounts are created from the CLI.
-- **Offline**: not replicated yet (deliberate, phase 2). The app needs the
-  network; `SyncStatus` still shows the online/offline state.
+- **Offline**: transactions go through an outbox (`src/stores/outbox.ts`) and
+  the last state read is cached, so the app opens and logs without a network.
+  Everything else (categories, bank, settings, lists) still needs it.
 
 ### Schema notes
 
@@ -162,8 +163,7 @@ Postgres, not the other way.
 
 ## Left for phase 2
 
-- Offline writes: an IndexedDB outbox replaying on reconnect, restoring what
-  Firestore did for free. `useSyncStore` already has the shape for it.
+- Offline writes for the rest: lists, categories, tags, budgets.
 - Stats could become a Postgres view instead of frozen rows the client writes.
 - The old `firestore.rules` in the repo is the expired 2020 starter template;
   the live rules were only ever edited in the console. Nothing depends on them

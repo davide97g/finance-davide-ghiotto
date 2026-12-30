@@ -101,7 +101,7 @@ export const DataBaseClient = {
 				callback,
 			);
 		},
-		create(transaction: ITransaction): Promise<Transaction> {
+		create(transaction: ITransaction & { id?: string }): Promise<Transaction> {
 			return trackWrite(
 				api.post<Transaction>("/transactions", transaction),
 				"transaction create",
@@ -180,7 +180,7 @@ export const DataBaseClient = {
 		get(): Promise<Recurring[]> {
 			return api.get<Recurring[]>("/recurring");
 		},
-		create(iRecurring: IRecurring): Promise<Recurring> {
+		create(iRecurring: IRecurring & { id?: string }): Promise<Recurring> {
 			return trackWrite(
 				api.post<Recurring>("/recurring", iRecurring),
 				"recurring create",

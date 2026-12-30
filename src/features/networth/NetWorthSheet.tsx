@@ -33,6 +33,7 @@ import { haptic, toast } from "../../stores/toast";
 import { Dates, Money, Month } from "../../ui/format";
 import { AmountView, Card, PrimaryButton, RoundIcon } from "../../ui/kit";
 import { Sheet } from "../../ui/Sheet";
+import { type Pot, SetAsideCard, SetAsideEditor } from "./SetAside";
 import {
 	GoalCopy,
 	type GoalProgress,
@@ -295,12 +296,17 @@ function GoalBar({
 function NetWorthSheet() {
 	const open = useNetWorth((s) => s.open);
 	const [editing, setEditing] = useState(false);
+	/** null = a new one, undefined = not editing. */
+	const [pot, setPot] = useState<Pot | null | undefined>();
 	return (
 		<Sheet
 			open={open}
 			onOpenChange={(value) => {
 				useNetWorth.setState({ open: value });
-				if (!value) setEditing(false);
+				if (!value) {
+					setEditing(false);
+					setPot(undefined);
+				}
 			}}
 			title="Net worth"
 			height="large"
@@ -308,14 +314,22 @@ function NetWorthSheet() {
 			{open &&
 				(editing ? (
 					<GoalEditor onDone={() => setEditing(false)} />
+				) : pot !== undefined ? (
+					<SetAsideEditor pot={pot} onDone={() => setPot(undefined)} />
 				) : (
-					<NetWorthBody onEdit={() => setEditing(true)} />
+					<NetWorthBody onEdit={() => setEditing(true)} onPot={setPot} />
 				))}
 		</Sheet>
 	);
 }
 
-function NetWorthBody({ onEdit }: { onEdit: () => void }) {
+function NetWorthBody({
+	onEdit,
+	onPot,
+}: {
+	onEdit: () => void;
+	onPot: (pot: Pot | null) => void;
+}) {
 	const series = useNetWorth((s) => s.series);
 	const goal = useNetWorth((s) => s.goal);
 	const loading = useNetWorth((s) => s.loading);
@@ -365,6 +379,7 @@ function NetWorthBody({ onEdit }: { onEdit: () => void }) {
 							}
 						/>
 						<GoalCard goal={goal} progress={progress} onEdit={onEdit} />
+						<SetAsideCard onEdit={onPot} />
 					</>
 				) : loading ? (
 					<p className="py-16 text-center text-[14px] text-ink-2">Loading…</p>
