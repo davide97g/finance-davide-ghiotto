@@ -6,12 +6,13 @@
  * - `partner`: someone else logged an expense at or above the device's
  *   threshold (default €100).
  * - `bank`: new bank movements are waiting to be reviewed.
+ * - `digest`: Monday morning, last week's spending against the usual.
  * - `consent`: a bank's access ends in 7 days, then 1 day.
  *
  * Each device chooses kinds in `push_devices.prefs`. `notifications_sent`
  * makes every alert go out once, whatever runs it again.
  */
-import { and, eq, gt, gte, lte, ne, sql } from "drizzle-orm";
+import { and, eq, gt, gte, lt, lte, ne, sql } from "drizzle-orm";
 import { db } from "../db/client";
 import {
 	bankSessions,
@@ -24,14 +25,27 @@ import {
 	users,
 } from "../db/schema";
 import { type ApnsAlert, apnsConfigured, sendPush } from "./apns";
+import {
+	addDays,
+	DIGEST_WEEKS,
+	localClock,
+	weekDigest,
+	weekdayOf,
+} from "./digest";
 
-export type NotificationKind = "budget" | "partner" | "bank" | "consent";
+export type NotificationKind =
+	| "budget"
+	| "partner"
+	| "bank"
+	| "consent"
+	| "digest";
 
 export interface PushPrefs {
 	budget?: boolean;
 	partner?: boolean;
 	bank?: boolean;
 	consent?: boolean;
+	digest?: boolean;
 	/** Euros; the "large expense" line for `partner`. */
 	largeExpense?: number;
 }
@@ -311,6 +325,58 @@ export const checkBank = async () => {
 	}
 };
 
+/** Monday from 9:00, household time: last week's spending against the usual. */
+export const checkDigest = async (now = new Date()) => {
+	if (!apnsConfigured) return;
+	try {
+		const { date, hour } = localClock(now);
+		if (weekdayOf(date) !== 1 || hour < 9) return;
+		if (!(await firstTime(`digest:${date}`))) return;
+		const rows = await db
+			.select({
+				date: transactions.date,
+				amount: transactions.amount,
+				categoryId: transactions.categoryId,
+				name: categories.name,
+			})
+			.from(transactions)
+			.innerJoin(categories, eq(categories.id, transactions.categoryId))
+			.where(
+				and(
+					eq(transactions.type, "expense"),
+					eq(categories.excludeFromBudget, false),
+					gte(transactions.date, addDays(date, -7 * (DIGEST_WEEKS + 1))),
+					lt(transactions.date, date),
+				),
+			);
+		const digest = weekDigest(
+			rows.map((r) => ({ ...r, amount: Number(r.amount) })),
+			date,
+		);
+		if (!digest) return;
+		await deliver("digest", {
+			title: `Last week: ${money(digest.spent)} spent`,
+			body: [
+				digest.usual === null
+					? null
+					: Math.abs(digest.spent - digest.usual) < digest.usual * 0.05
+						? "About the usual"
+						: `${money(Math.abs(digest.spent - digest.usual))} ${digest.spent > digest.usual ? "more" : "less"} than usual`,
+				digest.top
+					? `most on ${categoryLabel(digest.top.name)}, ${money(digest.top.total)}`
+					: null,
+			]
+				.filter(Boolean)
+				.join(" · "),
+			collapseId: "digest",
+			data: { open: "activity" },
+			threadId: "digest",
+		});
+	} catch (error) {
+		console.warn("push: digest failed", error);
+	}
+};
+
 export const startNotifyScheduler = () => {
 	if (!apnsConfigured) {
 		console.log("push: APNs not configured, notifications off");
@@ -319,4 +385,5 @@ export const startNotifyScheduler = () => {
 	console.log("push: APNs configured");
 	setTimeout(checkBank, 60_000);
 	setInterval(checkBank, 10 * 60_000);
+	setInterval(() => void checkDigest(), 10 * 60_000);
 };

@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "../db/client";
 import { recurring } from "../db/schema";
+import type { SessionUser } from "../lib/auth";
 import { newId } from "../lib/id";
 import { publish } from "../lib/realtime";
 import { runRecurring } from "../lib/recurring";
@@ -19,6 +20,8 @@ interface RecurringBody {
 	active: boolean;
 	lastPeriod: string;
 	createdAt?: number;
+	/** Absent: whoever is signed in (create) or unchanged (update). Null: shared. */
+	paidBy?: string | null;
 }
 
 const toRow = (body: RecurringBody, id: string) => ({
@@ -34,6 +37,7 @@ const toRow = (body: RecurringBody, id: string) => ({
 	// The column is bigint: a fractional ms value (e.g. from a native client)
 	// would make Postgres reject the row with a 500.
 	createdAt: Math.round(body.createdAt ?? Date.now()),
+	...(body.paidBy !== undefined ? { paidBy: body.paidBy || null } : {}),
 });
 
 /** Runs the catch-up now; clients call it on open instead of generating rows themselves. */
@@ -50,7 +54,10 @@ recurringRoutes.post("/", async (c) => {
 	const body = await c.req.json<RecurringBody>();
 	const [row] = await db
 		.insert(recurring)
-		.values(toRow(body, newId()))
+		.values({
+			paidBy: (c.var as { user?: SessionUser }).user?.uid ?? null,
+			...toRow(body, newId()),
+		})
 		.returning();
 	publish("recurring", "create");
 	return c.json(toRecurring(row), 201);

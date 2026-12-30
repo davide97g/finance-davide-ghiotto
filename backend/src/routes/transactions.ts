@@ -1,5 +1,5 @@
 import { and, eq, gte, lte } from "drizzle-orm";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { db } from "../db/client";
 import { transactions } from "../db/schema";
 import type { SessionUser } from "../lib/auth";
@@ -22,6 +22,10 @@ interface TransactionBody {
 	tag?: string | null;
 	recurringId?: string | null;
 	createdAt?: number;
+	/** Absent: whoever is signed in (create) or unchanged (update). Null: shared. */
+	paidBy?: string | null;
+	/** Absent on update: unchanged. */
+	splitId?: string | null;
 }
 
 const toRow = (body: TransactionBody, id: string) => ({
@@ -38,7 +42,16 @@ const toRow = (body: TransactionBody, id: string) => ({
 	// The column is bigint: a fractional ms value (e.g. from a native client)
 	// would make Postgres reject the row with a 500.
 	createdAt: Math.round(body.createdAt ?? Date.now()),
+	// Older app builds send neither key: an update must then keep what is stored.
+	...(body.paidBy !== undefined ? { paidBy: body.paidBy || null } : {}),
+	...(body.splitId !== undefined ? { splitId: body.splitId || null } : {}),
 });
+
+/** The signed-in person; API tokens (other services) pay for nobody. */
+const personOf = (c: Context) => {
+	const user = (c.var as { user?: SessionUser }).user;
+	return user && !user.scope ? user.uid : null;
+};
 
 transactionRoutes.get("/", async (c) => {
 	const { type, month, year, from, to } = c.req.query();
@@ -65,7 +78,7 @@ transactionRoutes.post("/", async (c) => {
 	const body = await c.req.json<TransactionBody>();
 	const [row] = await db
 		.insert(transactions)
-		.values(toRow(body, newId()))
+		.values({ paidBy: personOf(c), ...toRow(body, newId()) })
 		.returning();
 	publish("transactions", "create");
 	matchAfterWrite([row.date]);
@@ -82,7 +95,9 @@ transactionRoutes.post("/bulk", async (c) => {
 
 	const rows = await db
 		.insert(transactions)
-		.values(body.map((item) => toRow(item, newId())))
+		.values(
+			body.map((item) => ({ paidBy: personOf(c), ...toRow(item, newId()) })),
+		)
 		.returning();
 	publish("transactions", "create");
 	matchAfterWrite(rows.map((r) => r.date));

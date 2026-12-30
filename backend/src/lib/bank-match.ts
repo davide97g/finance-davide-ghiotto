@@ -16,7 +16,7 @@ import { and, eq, gte, isNotNull, lte, sql } from "drizzle-orm";
 import { db } from "../db/client";
 import { bankTransactions, transactions } from "../db/schema";
 import { daysBefore } from "./bank-map";
-import { AUTO_MATCH_DAYS, pairUp } from "./bank-pair";
+import { AUTO_MATCH_DAYS, collapseSplits, pairUp } from "./bank-pair";
 import { publish } from "./realtime";
 
 /** Arbitrary key for `pg_advisory_xact_lock`, shared by every link writer. */
@@ -86,6 +86,7 @@ export const autoMatch = async (
 				date: transactions.date,
 				type: transactions.type,
 				amount: transactions.amount,
+				splitId: transactions.splitId,
 			})
 			.from(transactions)
 			.where(
@@ -100,6 +101,7 @@ export const autoMatch = async (
 			.from(bankTransactions)
 			.where(isNotNull(bankTransactions.transactionId));
 
+		const takenIds = new Set(taken.map((t) => t.id as string));
 		const pairs = pairUp(
 			rows.map((r) => ({
 				id: r.id,
@@ -109,8 +111,8 @@ export const autoMatch = async (
 				// Only the range is ours to link; the rest only competes.
 				eligible: r.matchedBy !== "unlinked" && inRange.has(r.id),
 			})),
-			candidates,
-			new Set(taken.map((t) => t.id as string)),
+			collapseSplits(candidates, takenIds),
+			takenIds,
 		);
 
 		let count = 0;

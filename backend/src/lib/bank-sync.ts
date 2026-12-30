@@ -8,6 +8,7 @@ import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { db } from "../db/client";
 import { bankAccounts, bankSessions, bankTransactions } from "../db/schema";
 import { recordBalanceSnapshots } from "./balance-snapshots";
+import { automateInbox } from "./bank-automate";
 import { daysBefore, describe, mapTransactions, pickBalance } from "./bank-map";
 import { autoMatch } from "./bank-match";
 import {
@@ -265,6 +266,16 @@ export const reconcileBank = async () => {
 			console.log(`bank: ${linked} movement(s) matched automatically`);
 	} catch (error) {
 		console.error("bank: automatic matching failed", message(error));
+	}
+	try {
+		// After matching: what was typed by hand is linked, never imported again.
+		const { transfers, imported, dismissed } = await automateInbox();
+		if (transfers + imported + dismissed)
+			console.log(
+				`bank: ${transfers} transfer(s) dismissed, rules imported ${imported} and dismissed ${dismissed}`,
+			);
+	} catch (error) {
+		console.error("bank: rules failed", message(error));
 	}
 };
 

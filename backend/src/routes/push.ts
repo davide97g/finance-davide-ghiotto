@@ -17,7 +17,7 @@ pushRoutes.use("*", async (c, next) => {
 const cleanPrefs = (input: unknown): PushPrefs => {
 	const value = (input ?? {}) as Record<string, unknown>;
 	const prefs: PushPrefs = {};
-	for (const key of ["budget", "partner", "bank", "consent"] as const)
+	for (const key of ["budget", "partner", "bank", "consent", "digest"] as const)
 		if (typeof value[key] === "boolean") prefs[key] = value[key] as boolean;
 	const threshold = Number(value.largeExpense);
 	if (Number.isFinite(threshold) && threshold > 0)

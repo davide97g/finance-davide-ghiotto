@@ -38,6 +38,8 @@ export const toTransaction = (row: InferSelectModel<typeof transactions>) =>
 		type: row.type,
 		tag: row.tagId,
 		recurringId: row.recurringId,
+		paidBy: row.paidBy,
+		splitId: row.splitId,
 		createdAt: row.createdAt,
 	});
 
@@ -70,6 +72,7 @@ export const toRecurring = (row: InferSelectModel<typeof recurring>) =>
 		dayOfMonth: row.dayOfMonth,
 		active: row.active,
 		lastPeriod: row.lastPeriod,
+		paidBy: row.paidBy,
 		createdAt: row.createdAt,
 	});
 
