@@ -8,6 +8,7 @@ services:
   autodeploy:
     image: curlimages/curl:8.23.0
     restart: unless-stopped
+    mem_limit: 128m
     # The image runs as uid 100 and a fresh named volume is owned by root, so
     # the watcher could not write its state file. Root in a container whose
     # whole job is two curl calls is the lesser evil against a manual chown
