@@ -27,7 +27,7 @@ import type { Todo } from "../../models/todo";
 import { haptic, toast } from "../../stores/toast";
 import { EmptyState } from "../../ui/kit";
 import { ItemSheet } from "./ItemSheet";
-import { findSame, search } from "./search";
+import { alphabetical, findSame, search } from "./search";
 
 /**
  * Groceries and to-dos (`ListsView.swift`), the lists used in a shop with bad
@@ -93,7 +93,9 @@ export default function ListsScreen() {
 	// The field searches while you type, done items included, so what is
 	// already there gets ticked or put back instead of added twice.
 	const query = text.trim();
-	const found = search(list.items, query);
+	const matches = search(list.items, query);
+	// The shopping list is always A to Z; tasks keep the order they came in.
+	const found = kind === "groceries" ? alphabetical(matches) : matches;
 	const open = found.filter((i) => !i.checked);
 	const done = found.filter((i) => i.checked);
 	const same = query ? findSame(list.items, query) : undefined;

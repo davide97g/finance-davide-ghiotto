@@ -25,6 +25,7 @@ final class BankQueueTests: XCTestCase {
     override func tearDown() async throws {
         await bank.persisted()
         try? FileManager.default.removeItem(at: cache)
+        await store.persistNow() // ends the delayed save, see SyncTests
         SnapshotStore.wipe()
     }
 

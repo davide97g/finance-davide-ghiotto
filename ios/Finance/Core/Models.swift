@@ -216,6 +216,19 @@ enum ChecklistSearch {
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
+    /// A to Z: case and accents don't count, and "Pile 2" comes before "Pile 10".
+    static func alphabetical(_ items: [ChecklistItem]) -> [ChecklistItem] {
+        func compare(_ a: ChecklistItem, _ b: ChecklistItem) -> ComparisonResult {
+            a.label.trimmingCharacters(in: .whitespaces).compare(
+                b.label.trimmingCharacters(in: .whitespaces),
+                options: [.caseInsensitive, .diacriticInsensitive, .numeric], locale: Locale(identifier: "it"))
+        }
+        return items.sorted {
+            let order = compare($0, $1)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+    }
+
     /// Items whose label contains the query, like SQL's `LIKE '%query%'`.
     static func filter(_ items: [ChecklistItem], _ query: String) -> [ChecklistItem] {
         let needle = normalize(query)

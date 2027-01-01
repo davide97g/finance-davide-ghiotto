@@ -57,6 +57,8 @@ final class SyncTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        // Ends the delayed save too, or it lands on top of the next test's file.
+        await store.persistNow()
         SnapshotStore.wipe()
     }
 

@@ -18,7 +18,10 @@ final class PlanningTests: XCTestCase {
         store.user = AppUser(uid: "u1", email: "test@example.test", displayName: "Test", photoURL: nil, isAdmin: true)
     }
 
-    override func tearDown() async throws { SnapshotStore.wipe() }
+    override func tearDown() async throws {
+        await store.persistNow() // ends the delayed save, see SyncTests
+        SnapshotStore.wipe()
+    }
 
     // MARK: Helpers
 
@@ -274,6 +277,12 @@ final class PlanningTests: XCTestCase {
         XCTAssertNil(pot.monthly(today: today), "a date behind asks for nothing")
         pot.date = nil
         XCTAssertNil(pot.monthly(today: today))
+    }
+
+    func testGroceriesReadAToZ() {
+        let items = ["zucchine", "Pile 10", "Èclair", "Uova", "pile 2", " Burro"].map { ChecklistItem(id: $0, label: $0, checked: false) }
+        XCTAssertEqual(ChecklistSearch.alphabetical(items).map { $0.label.trimmingCharacters(in: .whitespaces) },
+                       ["Burro", "Èclair", "pile 2", "Pile 10", "Uova", "zucchine"])
     }
 }
 

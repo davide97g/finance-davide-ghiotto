@@ -13,7 +13,9 @@ struct ListsView: View {
     var body: some View {
         // The field searches while you type, done items included, so what is
         // already there gets ticked or put back instead of added twice.
-        let items = ChecklistSearch.filter(store.items(kind), query)
+        let matches = ChecklistSearch.filter(store.items(kind), query)
+        // The shopping list is always A to Z; tasks keep the order they came in.
+        let items = kind == .groceries ? ChecklistSearch.alphabetical(matches) : matches
         let searching = !query.isEmpty
         let doneOpen = showDone || searching
         let open = items.filter { !$0.checked }
